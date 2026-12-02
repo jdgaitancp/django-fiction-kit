@@ -100,10 +100,12 @@ Goal: the shared core that every feature depends on.
   - `get_config()` returns a frozen `FictionConfig`. `FICTION` is optional (all sections default to empty).
   - Sprint 0 validates the top-level shape only: unknown keys raise, with a "did you mean" hint. Each feature sprint adds its own section schema.
   - Errors never echo setting values. Validation runs in `AppConfig.ready()`.
-- [ ] **S0-04** `fiction_kit.serialization`: JSON-only payload codec.
-  - Model instances are stored as `{"model": "app_label.Model", "pk": ...}` and re-fetched on decode (`SerializesModels`).
-  - datetime, date, UUID, Decimal and Enum round-trip correctly.
-  - A deleted model raises a typed `ModelNotFound` error (Laravel's `deleteWhenMissingModels` option comes later).
+- [x] **S0-04** `fiction_kit.serialization`: JSON-only payload codec (`dumps` / `loads`).
+  - Model instances are stored as `{"model": "app_label.Model", "pk": ...}` and re-fetched on decode (`SerializesModels`) through `_base_manager`, so default-manager filters don't hide rows.
+  - datetime, date, UUID, Decimal and Enum round-trip correctly. Tuples, sets and frozensets keep their type.
+  - Enums are stored as `module:Qualname` and must be module-level. Decoding imports the module, so only signed payloads may be decoded (S0-05).
+  - Strict: naive datetimes (with `USE_TZ`), non-finite floats, non-`str` dict keys, the reserved `__fiction__` key and any other type raise `TypeError`.
+  - A deleted model raises a typed `ModelNotFound` error (Laravel's `deleteWhenMissingModels` option comes later). Malformed payloads raise `InvalidPayload`. Error messages never include payload values.
 - [ ] **S0-05** Payload signing: sign and verify payloads with `django.core.signing`. Tampered payloads are rejected.
 - [ ] **S0-06** `fiction` management command: subcommand router, `fiction list`, and a registry that other modules plug into.
 - [ ] **S0-07** `docs/` skeleton: index, configuration, "Coming from Laravel" mapping page.
