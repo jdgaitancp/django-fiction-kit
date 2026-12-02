@@ -96,7 +96,10 @@ Goal: the shared core that every feature depends on.
 
 - [x] **S0-01** Package skeleton: `pyproject.toml` (uv), `fiction_kit` app, ruff/mypy/pytest config, smoke tests, CI matrix (3 Python × 3 Django), README, MIT licence, git repo.
 - [x] **S0-02** PostgreSQL test database: `tests/settings.py` reads `DATABASE_URL` (default `postgres://localhost:5432/fiction_kit`), CI gets a digest-pinned Postgres service (19 for the full matrix, plus one job on 15 with Python 3.12 / Django 5.2), plus one DB smoke test.
-- [ ] **S0-03** `fiction_kit.conf`: typed, validated `FICTION` settings with defaults. Invalid config raises `ImproperlyConfigured` with a clear message. The cache resets on Django's `setting_changed` signal.
+- [x] **S0-03** `fiction_kit.conf`: typed, validated `FICTION` settings with defaults. Invalid config raises `ImproperlyConfigured` with a clear message. The cache resets on Django's `setting_changed` signal.
+  - `get_config()` returns a frozen `FictionConfig`. `FICTION` is optional (all sections default to empty).
+  - Sprint 0 validates the top-level shape only: unknown keys raise, with a "did you mean" hint. Each feature sprint adds its own section schema.
+  - Errors never echo setting values. Validation runs in `AppConfig.ready()`.
 - [ ] **S0-04** `fiction_kit.serialization`: JSON-only payload codec.
   - Model instances are stored as `{"model": "app_label.Model", "pk": ...}` and re-fetched on decode (`SerializesModels`).
   - datetime, date, UUID, Decimal and Enum round-trip correctly.
