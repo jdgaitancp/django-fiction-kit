@@ -11,7 +11,7 @@ from fiction_kit.queue.tasks import RUN_JOB_TASK_NAME
 from fiction_kit.signing import unsign
 from tests.conftest import RECORDING_BROKER_URL, RecordingApp
 from tests.testapp import jobs
-from tests.testapp.jobs import FailingJob, JobFailedError, RecordJob, ReportJob
+from tests.testapp.jobs import DeadlineJob, FailingJob, JobFailedError, RecordJob, ReportJob
 
 # No wrapping test transaction: these jobs dispatch outside a transaction, so after_commit
 # sends them at once (test_queue_after_commit.py covers transactions).
@@ -33,7 +33,7 @@ broker_settings = override_settings(FICTION=BROKER_QUEUE)
 def sent_job(app: RecordingApp) -> Job:
     (sent,) = app.sent
     (token,) = sent.args
-    return unsign_job(token)
+    return unsign_job(token).job
 
 
 @broker_settings
@@ -236,4 +236,50 @@ def test_payload_never_contains_dispatch_only_state() -> None:
 
     payload = unsign(sign_job(job), purpose=PAYLOAD_PURPOSE)
 
-    assert payload == {"job": RECORD_JOB_PATH, "data": {"value": "x"}}
+    assert payload == {"job": RECORD_JOB_PATH, "data": {"value": "x"}, "retry_until": None}
+
+
+@broker_settings
+def test_retry_until_is_evaluated_at_dispatch_and_signed_with_the_job(
+    recording_app: RecordingApp,
+) -> None:
+    deadline = timezone.now() + datetime.timedelta(minutes=10)
+
+    DeadlineJob("x", deadline).dispatch()
+
+    (token,) = recording_app.sent[0].args
+    assert unsign_job(token).retry_until == deadline
+
+
+@pytest.mark.parametrize(
+    ("deadline", "error"),
+    [
+        (datetime.datetime(2030, 1, 1), ValueError),  # noqa: DTZ001  # the naive datetime under test
+        ("tomorrow", TypeError),
+        (datetime.date(2030, 1, 1), TypeError),
+    ],
+)
+def test_an_invalid_retry_until_fails_at_dispatch(deadline: object, error: type[Exception]) -> None:
+    with pytest.raises(error, match="retry_until"):
+        DeadlineJob("x", deadline).dispatch()  # type: ignore[arg-type]  # the error under test
+
+
+@broker_settings
+def test_timeout_becomes_a_soft_limit_with_a_hard_limit_behind_it(
+    recording_app: RecordingApp,
+) -> None:
+    job = RecordJob("x")
+    job.timeout = 30
+
+    job.dispatch()
+
+    (sent,) = recording_app.sent
+    assert (sent.soft_time_limit, sent.time_limit) == (30, 35)
+
+
+@broker_settings
+def test_no_timeout_leaves_the_workers_limits_alone(recording_app: RecordingApp) -> None:
+    RecordJob("x").dispatch()
+
+    (sent,) = recording_app.sent
+    assert (sent.soft_time_limit, sent.time_limit) == (None, None)

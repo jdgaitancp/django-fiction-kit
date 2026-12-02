@@ -14,12 +14,16 @@ from django.db import transaction
 from django.utils import timezone
 
 from fiction_kit.queue import execution
-from fiction_kit.queue.connections import get_connection
+from fiction_kit.queue.connections import SendOptions, get_connection
 from fiction_kit.queue.jobs import Job, check_options
 from fiction_kit.queue.payload import JOB_KIND, sign_job
 from fiction_kit.support.importing import class_path
 
 type Delay = int | float | datetime.timedelta | datetime.datetime
+
+# Seconds between a job's soft time limit (an exception inside handle(), so retries and
+# failed() still run) and the hard limit, at which the worker kills the process.
+HARD_TIME_LIMIT_GRACE = 5
 
 
 class PendingDispatch:
@@ -63,15 +67,20 @@ class PendingDispatch:
         the job is captured as it is now.
         """
         job = self.job
-        check_options(job)
+        token = _checked_token(job)
         connection = get_connection(job.connection)
+        timeout = job.timeout
         send = functools.partial(
             connection.send,
-            sign_job(job),
-            queue=job.queue,
-            countdown=self._countdown,
-            eta=self._eta,
-            label=class_path(type(job), kind=JOB_KIND),
+            token,
+            SendOptions(
+                queue=job.queue,
+                countdown=self._countdown,
+                eta=self._eta,
+                label=class_path(type(job), kind=JOB_KIND),
+                soft_time_limit=timeout,
+                time_limit=None if timeout is None else timeout + HARD_TIME_LIMIT_GRACE,
+            ),
         )
         if job.after_commit:
             # Not robust: a send that fails after the commit raises, like Laravel, instead of
@@ -83,8 +92,7 @@ class PendingDispatch:
     def dispatch_sync(self) -> None:
         """Run the job now, in this process, whatever its connection. It goes through the
         same payload round trip as on a worker, so it behaves the same when queued."""
-        check_options(self.job)
-        execution.run(sign_job(self.job))
+        execution.run(_checked_token(self.job))
 
     def dispatch_if(self, condition: bool) -> None:
         if condition:
@@ -95,15 +103,33 @@ class PendingDispatch:
             self.dispatch()
 
 
+def _checked_token(job: Job) -> str:
+    """Check the job's options, evaluate its ``retry_until()`` deadline now, and sign it."""
+    check_options(job)
+    deadline: object = job.retry_until()
+    if deadline is not None:
+        if not isinstance(deadline, datetime.datetime):
+            raise TypeError(
+                f"{type(job).__qualname__}.retry_until() must return a datetime or None, "
+                f"got {type(deadline).__name__}."
+            )
+        deadline = _aware(deadline, f"{type(job).__qualname__}.retry_until()")
+    return sign_job(job, retry_until=deadline)
+
+
+def _aware(value: datetime.datetime, label: str) -> datetime.datetime:
+    if timezone.is_aware(value):
+        return value
+    if settings.USE_TZ:
+        raise ValueError(f"{label} must be a timezone-aware datetime when USE_TZ is on.")
+    # USE_TZ is off: naive datetimes mean the project's TIME_ZONE.
+    return timezone.make_aware(value)
+
+
 def _resolve_delay(delay: object) -> tuple[float | None, datetime.datetime | None]:
     """Return ``(countdown, eta)`` for Celery, exactly one of them set."""
     if isinstance(delay, datetime.datetime):
-        if timezone.is_aware(delay):
-            return None, delay
-        if settings.USE_TZ:
-            raise ValueError("A delay datetime must be timezone-aware when USE_TZ is on.")
-        # USE_TZ is off: naive datetimes mean the project's TIME_ZONE.
-        return None, timezone.make_aware(delay)
+        return None, _aware(delay, "A delay datetime")
     if isinstance(delay, datetime.timedelta):
         seconds = delay.total_seconds()
     elif isinstance(delay, int | float) and not isinstance(delay, bool):

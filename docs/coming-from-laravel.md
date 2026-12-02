@@ -24,6 +24,7 @@ Python. Use this page to find the Fiction Kit name for something you already kno
 | `ShouldBeEncrypted` | No equivalent yet: payloads are signed (tamper-proof) but **not encrypted** | Not planned for 1.0 |
 | `ProcessPodcast::dispatch($podcast)->onQueue('audio')` | `ProcessPodcast(podcast).on_queue("audio").dispatch()` | Available |
 | `dispatchSync()`, `dispatchIf()`, `->delay()`, `->onConnection()` | `dispatch_sync()`, `dispatch_if()`, `.delay()`, `.on_connection()` | Available |
+| `$tries`, `$backoff`, `$timeout`, `$maxExceptions`, `retryUntil()` | `tries`, `backoff`, `timeout`, `max_exceptions`, `retry_until()` | Available |
 | `->afterCommit()`, `->beforeCommit()`, `$afterCommit` | `.after_commit()`, `.before_commit()`, `after_commit = False`. On by default | Available |
 | `config/queue.php` connections | `FICTION["queue"]["connections"]` (`redis`, `rabbitmq`, `sync`) | Available |
 | `php artisan queue:work`, `queue:failed`, `queue:retry` | `fiction queue:work`, `queue:failed`, `queue:retry` | Planned, 0.1.0 |
@@ -56,6 +57,11 @@ These are deliberate. They're documented here rather than hidden.
 - **`retry_after`:** defaults to 3600 seconds (Celery's `visibility_timeout`), not Laravel's 90.
   Celery only acknowledges a job once it finishes, so Redis would deliver any job still running
   or delayed past `retry_after` a second time.
+- **Timeouts:** a job's `timeout` raises `SoftTimeLimitExceeded` inside `handle()`, so
+  `failed()` still runs; the process is killed only 5 seconds later. Laravel kills the worker
+  at the timeout.
+- **Redelivered jobs:** a job redelivered after a worker crash keeps its attempt count.
+  Laravel counts each delivery as an attempt.
 - **Payloads:** they're signed JSON, never PHP-style serialized objects. Only the types listed
   in [Payloads and security](payloads.md) can be passed to a job.
 - **Command options:** Django's global options (`--settings`, `--verbosity`) go before the

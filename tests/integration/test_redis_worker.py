@@ -1,8 +1,9 @@
 """A real Celery worker consuming from a real Redis. Needs REDIS_URL (CI sets it)."""
 
+import itertools
 import os
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 from celery import Celery
@@ -14,10 +15,10 @@ from fiction_kit.queue import configure_celery
 from fiction_kit.queue.connections import get_connection
 from fiction_kit.queue.payload import sign_job
 from tests.testapp import jobs
-from tests.testapp.jobs import RecordJob
+from tests.testapp.jobs import ATTEMPT, FlakyJob, RecordJob, attempts
 
 REDIS_URL = os.environ.get("REDIS_URL", "")
-WAIT_SECONDS = 10.0
+WAIT_SECONDS = 15.0
 POLL_SECONDS = 0.05
 QUEUE_NAME = "fiction-kit-test"
 DELAY_SECONDS = 1
@@ -79,3 +80,31 @@ def test_a_delayed_job_waits_before_running(worker_app: Celery) -> None:
 
     wait_for_handled([("record", "later")])
     assert time.monotonic() - started >= DELAY_SECONDS
+
+
+def wait_until(condition: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + WAIT_SECONDS
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(POLL_SECONDS)
+    assert condition()
+
+
+def test_retries_follow_the_configured_backoff(worker_app: Celery) -> None:
+    FlakyJob(failures=2).dispatch()
+
+    wait_until(lambda: attempts() == 3)
+    times = [
+        moment for name, moment in jobs.handled if name == ATTEMPT and isinstance(moment, float)
+    ]
+    gaps = [later - earlier for earlier, later in itertools.pairwise(times)]
+    # backoff = [1, 2]: at least 1 s before the second attempt, 2 s before the third.
+    assert gaps[0] >= 1
+    assert gaps[1] >= 2
+    assert jobs.failures == []
+
+
+def test_a_job_out_of_tries_calls_failed(worker_app: Celery) -> None:
+    FlakyJob(failures=99).dispatch()
+
+    wait_until(lambda: len(jobs.failures) == 1)
+    assert attempts() == FlakyJob.tries

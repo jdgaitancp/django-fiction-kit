@@ -26,6 +26,8 @@ class SentTask:
     countdown: float | None = None
     eta: datetime.datetime | None = None
     shadow: str | None = None
+    soft_time_limit: float | None = None
+    time_limit: float | None = None
 
 
 class RecordingApp(Celery):
@@ -50,6 +52,8 @@ class RecordingApp(Celery):
                 countdown=kwargs.get("countdown"),
                 eta=kwargs.get("eta"),
                 shadow=kwargs.get("shadow"),
+                soft_time_limit=kwargs.get("soft_time_limit"),
+                time_limit=kwargs.get("time_limit"),
             )
         )
 

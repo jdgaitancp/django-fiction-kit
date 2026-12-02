@@ -1,24 +1,93 @@
-"""Run a job from its signed token: what a worker (or the sync connection) does."""
+"""Run a job from its signed token, and decide whether a failed attempt is retried.
 
+This is what a worker does (through ``run_job``) and what the sync connection does. It knows
+nothing about Celery: a retry is requested by raising ``RetryRequested``.
+"""
+
+import datetime
 import logging
+from collections.abc import Sequence
+
+from django.utils import timezone
 
 from fiction_kit.queue.jobs import Job
 from fiction_kit.queue.payload import JOB_KIND, unsign_job
 from fiction_kit.support.importing import class_path
 
+# Laravel's `queue:work --tries` default, used when a job doesn't set `tries`.
+DEFAULT_TRIES = 1
+
 logger = logging.getLogger(__name__)
 
 
-def run(token: object) -> None:
-    """Verify ``token``, rebuild its job and call ``handle()``. On an exception, call the
-    job's ``failed()`` hook, then re-raise."""
-    job = unsign_job(token)
+class RetryRequested(Exception):
+    """A failed attempt should be retried after ``countdown`` seconds. ``error`` is what
+    the attempt raised."""
+
+    def __init__(self, countdown: float, error: Exception) -> None:
+        super().__init__(f"Retry in {countdown} s.")
+        self.countdown = countdown
+        self.error = error
+
+
+class JobDeadlinePassed(Exception):
+    """The job's ``retry_until()`` deadline passed before it could run again."""
+
+
+def run(token: object, *, attempt: int = 1, allow_retry: bool = False) -> None:
+    """Verify ``token``, rebuild its job and call ``handle()``.
+
+    ``attempt`` counts from 1. With ``allow_retry``, a failure that has attempts (and time)
+    left raises ``RetryRequested``; otherwise the job's ``failed()`` hook runs and the error
+    is re-raised. A job whose deadline has passed fails without running.
+    """
+    queued = unsign_job(token)
+    job, deadline = queued.job, queued.retry_until
+    if deadline is not None and timezone.now() >= deadline:
+        passed = JobDeadlinePassed(
+            f"{class_path(type(job), kind=JOB_KIND)} passed its retry_until() deadline."
+        )
+        _call_failed_hook(job, passed)
+        raise passed
     try:
         job.handle()
     except Exception as exc:
-        # Retries arrive in S1-06; until then every failure is final.
+        countdown = _retry_countdown(job, attempt, deadline) if allow_retry else None
+        if countdown is not None:
+            raise RetryRequested(countdown, exc) from exc
         _call_failed_hook(job, exc)
         raise
+
+
+def _retry_countdown(job: Job, attempt: int, deadline: datetime.datetime | None) -> float | None:
+    """Seconds until the next attempt, or ``None`` if this attempt was the last."""
+    limit = _max_attempts(job, has_deadline=deadline is not None)
+    if limit is not None and attempt >= limit:
+        return None
+    countdown = _backoff(job.backoff, attempt)
+    if deadline is not None and timezone.now() + datetime.timedelta(seconds=countdown) >= deadline:
+        return None
+    return countdown
+
+
+def _max_attempts(job: Job, *, has_deadline: bool) -> int | None:
+    """The attempt limit, or ``None`` for unlimited."""
+    limits: list[int] = []
+    # Like Laravel, a retry_until() deadline takes precedence over tries.
+    if not has_deadline:
+        tries = DEFAULT_TRIES if job.tries is None else job.tries
+        if tries:  # 0 means unlimited
+            limits.append(tries)
+    if job.max_exceptions is not None:
+        limits.append(job.max_exceptions)
+    return min(limits, default=None)
+
+
+def _backoff(backoff: int | Sequence[int], attempt: int) -> int:
+    """The delay after failed ``attempt``: one value, or one per retry (the last repeats)."""
+    if isinstance(backoff, int):
+        return backoff
+    return backoff[min(attempt, len(backoff)) - 1]
 
 
 def _call_failed_hook(job: Job, exc: Exception) -> None:

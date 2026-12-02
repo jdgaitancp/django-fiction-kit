@@ -1,15 +1,19 @@
+import datetime
+
 import pytest
+from django.utils import timezone
 
 from fiction_kit import signing
 from fiction_kit.queue import Job
-from fiction_kit.queue.payload import PAYLOAD_PURPOSE, sign_job, unsign_job
+from fiction_kit.queue.payload import PAYLOAD_PURPOSE, QueuedJob, sign_job, unsign_job
 from fiction_kit.serialization import InvalidPayload, ModelNotFound
 from fiction_kit.signing import InvalidSignature
 from tests.testapp import jobs
 from tests.testapp.jobs import SendWelcome
 from tests.testapp.models import Author
 
-FORGED_TOKEN = '{"job": "tests.testapp.jobs:SendWelcome", "data": {}}:forged'
+FORGED_TOKEN = '{"job": "tests.testapp.jobs:SendWelcome", "data": {}, "retry_until": null}:forged'
+SEND_WELCOME = "tests.testapp.jobs:SendWelcome"
 
 pytestmark = pytest.mark.usefixtures("job_log")
 
@@ -26,7 +30,7 @@ def signed(value: object) -> str:
 def test_a_job_round_trips_without_rerunning_init(author: Author) -> None:
     job = SendWelcome(author, greeting="Hi")
 
-    restored = unsign_job(sign_job(job))
+    restored = unsign_job(sign_job(job)).job
 
     assert type(restored) is SendWelcome
     assert isinstance(restored, SendWelcome)
@@ -39,20 +43,34 @@ def test_models_are_refetched_not_copied(author: Author) -> None:
     token = sign_job(SendWelcome(author))
     Author.objects.filter(pk=author.pk).update(name="Ada Lovelace")
 
-    restored = unsign_job(token)
+    restored = unsign_job(token).job
 
     assert isinstance(restored, SendWelcome)
     assert restored.author is not author
     assert restored.author.name == "Ada Lovelace"
 
 
-def test_payload_holds_the_class_path_and_instance_attributes_only(author: Author) -> None:
+def test_payload_holds_the_class_path_attributes_and_deadline_only(author: Author) -> None:
     payload = signing.unsign(sign_job(SendWelcome(author)), purpose=PAYLOAD_PURPOSE)
 
     assert payload == {
-        "job": "tests.testapp.jobs:SendWelcome",
+        "job": SEND_WELCOME,
         "data": {"author": author, "greeting": "Hello"},
+        "retry_until": None,
     }
+
+
+def test_the_retry_deadline_travels_with_the_job(author: Author) -> None:
+    deadline = timezone.now() + datetime.timedelta(minutes=10)
+
+    queued = unsign_job(sign_job(SendWelcome(author), retry_until=deadline))
+
+    assert queued == QueuedJob(job=queued.job, retry_until=deadline)
+    assert isinstance(queued.job, SendWelcome)
+
+
+def test_no_deadline_round_trips_as_none(author: Author) -> None:
+    assert unsign_job(sign_job(SendWelcome(author))).retry_until is None
 
 
 def test_payload_stores_a_model_reference_not_its_fields(author: Author) -> None:
@@ -66,7 +84,7 @@ def test_instance_overrides_of_options_survive_the_round_trip(author: Author) ->
     job.tries = 3
     job.queue = "mail"
 
-    restored = unsign_job(sign_job(job))
+    restored = unsign_job(sign_job(job)).job
 
     assert (restored.tries, restored.queue) == (3, "mail")
 
@@ -114,7 +132,7 @@ def test_tampered_payloads_are_rejected(author: Author) -> None:
 
 
 def test_payloads_signed_for_another_purpose_are_rejected() -> None:
-    token = signing.sign({"job": "tests.testapp.jobs:SendWelcome", "data": {}}, purpose="mail")
+    token = signing.sign({"job": SEND_WELCOME, "data": {}, "retry_until": None}, purpose="mail")
 
     with pytest.raises(InvalidSignature):
         unsign_job(token)
@@ -126,25 +144,35 @@ def test_non_string_tokens_are_rejected(token: object) -> None:
         unsign_job(token)
 
 
+def valid(**overrides: object) -> dict[str, object]:
+    """A well-formed payload, with one part replaced by the test."""
+    return {"job": SEND_WELCOME, "data": {}, "retry_until": None, **overrides}
+
+
+KEYS_ERROR = "must have exactly the keys"
+
+
 @pytest.mark.parametrize(
-    "payload",
+    ("payload", "message"),
     [
-        pytest.param(["tests.testapp.jobs:SendWelcome", {}], id="not-a-dict"),
-        pytest.param({"job": "tests.testapp.jobs:SendWelcome"}, id="no-data"),
-        pytest.param({"data": {}}, id="no-job"),
+        pytest.param([SEND_WELCOME, {}], KEYS_ERROR, id="not-a-dict"),
+        pytest.param({"job": SEND_WELCOME, "retry_until": None}, KEYS_ERROR, id="no-data"),
+        pytest.param({"data": {}, "retry_until": None}, KEYS_ERROR, id="no-job"),
+        pytest.param({"job": SEND_WELCOME, "data": {}}, KEYS_ERROR, id="no-retry-until"),
+        pytest.param(valid(extra=1), KEYS_ERROR, id="extra-key"),
+        pytest.param(valid(job=7), "str class path", id="job-not-str"),
+        pytest.param(valid(data=[]), "dict of attributes", id="data-not-dict"),
+        pytest.param(valid(retry_until="tomorrow"), "retry_until", id="deadline-not-datetime"),
+        pytest.param(valid(job="tests.testapp.jobs:NotAJob"), "subclass of Job", id="not-a-job"),
         pytest.param(
-            {"job": "tests.testapp.jobs:SendWelcome", "data": {}, "extra": 1}, id="extra-key"
+            valid(job="tests.testapp.nope:SendWelcome"), "can't be imported", id="no-module"
         ),
-        pytest.param({"job": 7, "data": {}}, id="job-not-str"),
-        pytest.param({"job": "tests.testapp.jobs:SendWelcome", "data": []}, id="data-not-dict"),
-        pytest.param({"job": "tests.testapp.jobs:NotAJob", "data": {}}, id="not-a-job"),
-        pytest.param({"job": "tests.testapp.nope:SendWelcome", "data": {}}, id="missing-module"),
-        pytest.param({"job": "SendWelcome", "data": {}}, id="malformed-path"),
-        pytest.param({"job": "fiction_kit.queue.jobs:Job", "data": {}}, id="abstract-job"),
+        pytest.param(valid(job="SendWelcome"), "module:Qualname", id="malformed-path"),
+        pytest.param(valid(job="fiction_kit.queue.jobs:Job"), "abstract", id="abstract-job"),
     ],
 )
-def test_malformed_payloads_raise_invalid_payload(payload: object) -> None:
-    with pytest.raises(InvalidPayload):
+def test_malformed_payloads_raise_invalid_payload(payload: object, message: str) -> None:
+    with pytest.raises(InvalidPayload, match=message):
         unsign_job(signed(payload))
 
 
@@ -157,7 +185,7 @@ def test_a_deleted_model_raises_model_not_found(author: Author) -> None:
 
 
 def test_errors_never_include_payload_values() -> None:
-    token = signed({"job": "tests.testapp.jobs:NotAJob", "data": {"secret": "topsecret"}})
+    token = signed(valid(job="tests.testapp.jobs:NotAJob", data={"secret": "topsecret"}))
 
     with pytest.raises(InvalidPayload) as error:
         unsign_job(token)

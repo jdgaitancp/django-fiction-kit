@@ -8,6 +8,7 @@ import datetime
 from dataclasses import dataclass
 
 from celery import Celery, current_app
+from kombu import Connection as KombuConnection
 
 from fiction_kit import conf
 from fiction_kit.queue import execution
@@ -16,20 +17,24 @@ from fiction_kit.queue.tasks import RUN_JOB_TASK_NAME
 
 
 @dataclass(frozen=True, slots=True)
+class SendOptions:
+    queue: str | None = None
+    """Overrides the connection's queue."""
+    countdown: float | None = None
+    eta: datetime.datetime | None = None
+    label: str | None = None
+    """What monitoring tools show instead of ``fiction_kit.run_job``."""
+    soft_time_limit: int | None = None
+    time_limit: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class SyncConnection:
     config: ConnectionConfig
 
-    def send(
-        self,
-        token: str,
-        *,
-        queue: str | None = None,
-        countdown: float | None = None,
-        eta: datetime.datetime | None = None,
-        label: str | None = None,
-    ) -> None:
-        """Run the job now, ignoring any delay, like Laravel's sync driver. The job's
-        exceptions reach the caller."""
+    def send(self, token: str, options: SendOptions = SendOptions()) -> None:  # noqa: B008  # frozen, so a shared default is safe
+        """Run the job now, ignoring delays and time limits, like Laravel's sync driver. The
+        job's exceptions reach the caller, and it isn't retried."""
         execution.run(token)
 
 
@@ -38,42 +43,32 @@ class BrokerConnection:
     config: ConnectionConfig
     app: Celery
 
-    def send(
-        self,
-        token: str,
-        *,
-        queue: str | None = None,
-        countdown: float | None = None,
-        eta: datetime.datetime | None = None,
-        label: str | None = None,
-    ) -> None:
-        """Publish the job to this connection's broker, on ``queue`` or the connection's.
-        ``label`` is what monitoring tools show instead of ``fiction_kit.run_job``."""
-        target_queue = queue or self.config.queue
+    def send(self, token: str, options: SendOptions = SendOptions()) -> None:  # noqa: B008  # frozen, so a shared default is safe
+        """Publish the job to this connection's broker."""
         url = self.config.url
         if url == self.app.conf.broker_url:
             # The app's own broker: reuse its connection pool.
-            self.app.send_task(
-                RUN_JOB_TASK_NAME,
-                args=(token,),
-                queue=target_queue,
-                countdown=countdown,
-                eta=eta,
-                shadow=label,
-            )
+            self._publish(token, options, connection=None)
             return
         with self.app.connection_for_write(
             url, transport_options=self.config.transport_options()
         ) as connection:
-            self.app.send_task(
-                RUN_JOB_TASK_NAME,
-                args=(token,),
-                queue=target_queue,
-                countdown=countdown,
-                eta=eta,
-                shadow=label,
-                connection=connection,
-            )
+            self._publish(token, options, connection=connection)
+
+    def _publish(
+        self, token: str, options: SendOptions, *, connection: KombuConnection | None
+    ) -> None:
+        self.app.send_task(
+            RUN_JOB_TASK_NAME,
+            args=(token,),
+            queue=options.queue or self.config.queue,
+            countdown=options.countdown,
+            eta=options.eta,
+            shadow=options.label,
+            soft_time_limit=options.soft_time_limit,
+            time_limit=options.time_limit,
+            connection=connection,
+        )
 
 
 type Connection = SyncConnection | BrokerConnection

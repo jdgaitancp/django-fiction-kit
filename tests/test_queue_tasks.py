@@ -9,7 +9,14 @@ from fiction_kit.queue.payload import sign_job
 from fiction_kit.queue.tasks import RUN_JOB_TASK_NAME, run_job
 from fiction_kit.signing import InvalidSignature
 from tests.testapp import jobs
-from tests.testapp.jobs import BrokenFailedHook, FailingJob, JobFailedError, SendWelcome
+from tests.testapp.jobs import (
+    BrokenFailedHook,
+    FailingJob,
+    FlakyJob,
+    JobFailedError,
+    SendWelcome,
+    attempts,
+)
 from tests.testapp.models import Author
 
 FORGED_TOKEN = '{"job": "tests.testapp.jobs:FailingJob", "data": {}}:forged'
@@ -21,7 +28,9 @@ pytestmark = pytest.mark.usefixtures("job_log")
 def eager_app() -> Iterator[Celery]:
     """A throwaway Celery app running tasks in-process, like a project's own app would."""
     app = Celery("fiction-kit-tests", set_as_current=False)
-    app.conf.update(JSON_ONLY, task_always_eager=True, task_eager_propagates=True)
+    # Not task_eager_propagates: it makes eager mode raise Celery's Retry signal instead of
+    # retrying like a worker. Errors surface through result.get() instead.
+    app.conf.update(JSON_ONLY, task_always_eager=True)
     yield app
     app.close()
 
@@ -90,6 +99,30 @@ def test_a_forged_token_runs_nothing(eager_app: Celery) -> None:
     task = eager_app.tasks[RUN_JOB_TASK_NAME]
 
     with pytest.raises(InvalidSignature):
-        task.apply_async(args=(FORGED_TOKEN,))
+        task.apply_async(args=(FORGED_TOKEN,)).get()
 
     assert jobs.failures == []
+
+
+def test_celerys_retry_limit_never_cuts_in() -> None:
+    # Fiction Kit counts attempts itself (tries, max_exceptions, retry_until).
+    assert run_job.max_retries is None
+
+
+def test_a_flaky_job_is_retried_until_it_succeeds(eager_app: Celery) -> None:
+    task = eager_app.tasks[RUN_JOB_TASK_NAME]
+
+    task.apply_async(args=(sign_job(FlakyJob(failures=2)),)).get()
+
+    assert attempts() == 3
+    assert jobs.failures == []
+
+
+def test_a_job_that_keeps_failing_runs_tries_times_then_fails(eager_app: Celery) -> None:
+    task = eager_app.tasks[RUN_JOB_TASK_NAME]
+
+    with pytest.raises(JobFailedError):
+        task.apply_async(args=(sign_job(FlakyJob(failures=99)),)).get()
+
+    assert attempts() == FlakyJob.tries
+    assert [name for name, _ in jobs.failures] == ["failed"]

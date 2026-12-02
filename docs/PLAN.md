@@ -143,10 +143,10 @@ Order: S1-05 is done before S1-03 and S1-04, because dispatch needs connections 
   - Typed `QueueConfig` schema. No `queue` section means one `sync` connection. Redis `retry_after` maps to `visibility_timeout`, default 3600.
   - `get_connection(name)` returns a broker or sync connection. `configure_celery(app)` forces JSON and points the app at the default broker.
   - Real-worker test on Redis via `start_worker`, run in CI against a digest-pinned `redis:8.12.0` service (skipped locally without `REDIS_URL`).
-- [ ] **S1-06** Retry and timeout mapping:
-  - `tries` and `backoff` map to Celery retries and countdown.
-  - `timeout` maps to `soft_time_limit` / `time_limit`.
-  - `retry_until` maps to `expires`.
+- [x] **S1-06** Retry and timeout mapping:
+  - `tries` and `backoff` map to Celery retries and countdown. Fiction Kit counts attempts (`max_retries=None`); `max_exceptions` caps them.
+  - `timeout` maps to `soft_time_limit = timeout` / `time_limit = timeout + 5`.
+  - `retry_until()` is **not** Celery `expires` (that drops jobs silently): it's signed into the payload and enforced in `run_job`, calling `failed()`. A deadline overrides `tries`, as in Laravel.
 - [ ] **S1-07** `fiction queue:work`: wraps `celery worker` and translates Laravel flags (`--queue`, `--concurrency`, `--timeout`, `--tries`, `--max-jobs`). Each flag Celery can't honour is documented.
 - [ ] **S1-08** `make:job` stub generator.
 

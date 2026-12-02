@@ -1,8 +1,15 @@
+import datetime
+
 import pytest
 from django.test import override_settings
 
 from fiction_kit.queue.config import ConnectionConfig
-from fiction_kit.queue.connections import BrokerConnection, SyncConnection, get_connection
+from fiction_kit.queue.connections import (
+    BrokerConnection,
+    SendOptions,
+    SyncConnection,
+    get_connection,
+)
 from fiction_kit.queue.payload import sign_job
 from fiction_kit.queue.tasks import RUN_JOB_TASK_NAME
 from tests.conftest import RECORDING_BROKER_URL, RecordingApp, SentTask
@@ -106,18 +113,29 @@ def test_rabbitmq_connections_have_no_visibility_timeout(recording_app: Recordin
 
 
 @override_settings(FICTION={"queue": QUEUE_CONFIG})
-def test_send_passes_queue_delay_and_label_to_celery(recording_app: RecordingApp) -> None:
-    get_connection(app=recording_app).send(
-        "token", queue="audio", countdown=30, label="tests.testapp.jobs:RecordJob"
+def test_send_passes_every_option_to_celery(recording_app: RecordingApp) -> None:
+    eta = datetime.datetime(2030, 1, 1, tzinfo=datetime.UTC)
+
+    get_connection("other", app=recording_app).send(
+        "token",
+        SendOptions(
+            queue="audio",
+            countdown=30,
+            eta=eta,
+            label="tests.testapp.jobs:RecordJob",
+            soft_time_limit=10,
+            time_limit=15,
+        ),
     )
 
     (sent,) = recording_app.sent
     assert (sent.queue, sent.countdown, sent.eta, sent.shadow) == (
         "audio",
         30,
-        None,
+        eta,
         "tests.testapp.jobs:RecordJob",
     )
+    assert (sent.soft_time_limit, sent.time_limit) == (10, 15)
 
 
 def test_transport_options_follow_retry_after() -> None:

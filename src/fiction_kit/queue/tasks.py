@@ -5,23 +5,31 @@ token is verified before anything in it is decoded, so a message forged on the b
 rejected without importing or running anything.
 """
 
-from celery import shared_task
+from celery import Task, shared_task
 
 from fiction_kit.queue import execution
+from fiction_kit.queue.execution import RetryRequested
 
 RUN_JOB_TASK_NAME = "fiction_kit.run_job"
 
 
 # acks_late + reject_on_worker_lost: a job is acknowledged only after it finishes, so a
 # crashed worker's job is redelivered, like Laravel's reserved jobs. Jobs must therefore
-# tolerate running twice.
+# tolerate running twice. max_retries=None: Fiction Kit counts attempts itself (tries,
+# max_exceptions, retry_until), so Celery's own limit must never cut in.
 @shared_task(
     name=RUN_JOB_TASK_NAME,
+    bind=True,
+    max_retries=None,
     serializer="json",
     acks_late=True,
     reject_on_worker_lost=True,
 )
-def run_job(token: str) -> None:
-    """Rebuild the job held in ``token`` and run it. Returns nothing, so no payload data
-    ever reaches the result backend."""
-    execution.run(token)
+def run_job(self: Task[[str], None], token: str) -> None:
+    """Rebuild the job held in ``token`` and run it, retrying as the job's options allow.
+    Returns nothing, so no payload data ever reaches the result backend."""
+    try:
+        execution.run(token, attempt=self.request.retries + 1, allow_retry=True)
+    except RetryRequested as retry:
+        # Celery re-sends the same message (queue, label and time limits included).
+        raise self.retry(exc=retry.error, countdown=retry.countdown) from retry.error

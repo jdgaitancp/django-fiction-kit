@@ -1,5 +1,10 @@
 """Jobs used only by the test suite. They live at module level so payloads can import them."""
 
+import datetime
+import time
+
+from celery.exceptions import SoftTimeLimitExceeded
+
 from fiction_kit.queue import Job
 from tests.testapp.models import Author
 
@@ -56,3 +61,48 @@ class ReportJob(RecordJob):
     """Sets its queue on the class, like most real jobs."""
 
     queue = "reports"
+
+
+class DeadlineJob(RecordJob):
+    """Stops retrying at a deadline it was given."""
+
+    def __init__(self, value: str, deadline: datetime.datetime) -> None:
+        super().__init__(value)
+        self.deadline = deadline
+
+    def retry_until(self) -> datetime.datetime | None:
+        return self.deadline
+
+
+ATTEMPT = "attempt"
+
+
+class FlakyJob(Job):
+    """Fails its first ``failures`` attempts, then succeeds. Records each attempt's time."""
+
+    tries = 3
+    backoff = [1, 2]
+
+    def __init__(self, failures: int) -> None:
+        self.failures = failures
+
+    def handle(self) -> None:
+        handled.append((ATTEMPT, time.monotonic()))
+        if attempts() <= self.failures:
+            raise JobFailedError("not yet")
+
+    def failed(self, exc: BaseException) -> None:
+        failures.append(("failed", exc))
+
+
+def attempts() -> int:
+    return sum(1 for name, _ in handled if name == ATTEMPT)
+
+
+class TimesOutJob(Job):
+    """Raises what Celery raises inside a task when its soft time limit passes."""
+
+    tries = 2
+
+    def handle(self) -> None:
+        raise SoftTimeLimitExceeded

@@ -1,8 +1,8 @@
 # Queues
 
 > **In progress for 0.1.0** (Sprints 1–2 in the [build plan](PLAN.md)). Jobs, dispatching
-> (including after-commit), connections and the Celery setup exist. Retries, `queue:work` and
-> failed jobs are still being built.
+> (including after-commit), retries, timeouts, connections and the Celery setup exist.
+> `queue:work` and failed jobs are still being built.
 
 ## Setting up Celery
 
@@ -73,9 +73,9 @@ in `__init__`.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `tries` | `None` | Total attempts, counting the first. `0` retries forever. `None` uses the worker's `--tries`. |
+| `tries` | `None` | Total attempts, counting the first. `0` retries forever. `None` uses the worker's default (1). |
 | `backoff` | `0` | Seconds before a retry, or a list with one value per retry (the last one repeats). |
-| `timeout` | `None` | Seconds one attempt may run. `None` uses the worker's `--timeout`. |
+| `timeout` | `None` | Seconds one attempt may run. `None` leaves it to the worker's limits. |
 | `max_exceptions` | `None` | Attempts that may end in an unhandled exception before the job fails. |
 | `queue` | `None` | Queue name. `None` uses the connection's default queue. |
 | `connection` | `None` | Connection name from `FICTION["queue"]["connections"]`. `None` uses the default. |
@@ -167,17 +167,61 @@ To send immediately even inside a transaction, opt out per class or per dispatch
 class ClearCache(Job):
     after_commit = False
 
+
 ProcessPodcast(podcast).before_commit().dispatch()
 ```
 
-## Failures
+## Retries and failures
 
-If `handle()` raises an exception, the worker calls `failed(exc)` and then re-raises the
-exception. If `failed()` itself raises, that error is logged on the `fiction_kit.queue`
-logger, and the job's original exception is the one reported.
+When `handle()` raises, the worker decides whether to try again:
+
+1. If the job has attempts left, it is retried after its `backoff`. With
+   `backoff = [1, 5, 10]`, the second attempt waits 1 s, the third 5 s, and every later one
+   10 s.
+2. Otherwise the job has **failed**: the worker calls `failed(exc)`, then re-raises `exc`.
+
+How many attempts a job gets:
+
+- `tries`: total attempts, counting the first. `tries = 0` retries forever. `None` uses the
+  worker's default, which is 1 (no retries).
+- `max_exceptions`: a second cap. The lower of the two wins.
+- `retry_until()`: a deadline. When it returns a datetime, **`tries` is ignored**, as in
+  Laravel: the job is retried until the deadline (still capped by `max_exceptions`). A retry
+  that would start after the deadline doesn't happen; the job fails instead. A job that
+  reaches a worker after its deadline fails with `fiction_kit.queue.execution.JobDeadlinePassed`
+  without running.
+
+```python
+class SyncInventory(Job):
+    backoff = [10, 60]
+    max_exceptions = 5
+
+    def retry_until(self) -> datetime | None:
+        return timezone.now() + timedelta(minutes=30)
+```
+
+### Timeouts
+
+`timeout` limits one attempt. When it passes, Celery raises
+`celery.exceptions.SoftTimeLimitExceeded` inside `handle()`. That's an ordinary failure, so
+the job is retried or fails as above. If the job catches and ignores it, the worker kills the
+process 5 seconds later; a job killed that way doesn't get its `failed()` call.
+
+Time limits need Celery's prefork pool (the default) on Unix. The sync connection and
+`dispatch_sync()` ignore them.
+
+### Sync jobs aren't retried
+
+The sync connection and `dispatch_sync()` run a job once: on an exception, `failed()` runs and
+the exception reaches your code, as with Laravel's sync driver.
+
+### When `failed()` raises
+
+If `failed()` itself raises, that error is logged on the `fiction_kit.queue` logger, and the
+job's original exception is the one reported.
 
 ## Coming next
 
-Retries and backoff, `queue:work`, failed jobs with `queue:failed` / `queue:retry`, unique jobs, job middleware,
+`queue:work`, failed jobs with `queue:failed` / `queue:retry`, unique jobs, job middleware,
 `Bus.chain()` and `Queue.fake()`. See [Coming from Laravel](coming-from-laravel.md) for the
 planned API shape.

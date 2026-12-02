@@ -57,17 +57,30 @@ calling `__init__` again, so constructor side effects run once.
 
 Built in S1-02 and S1-03.
 
-### 5. Retries and timeouts map onto Celery options
+### 5. Fiction Kit decides retries; Celery delivers them
 
-| Laravel | Celery |
+*Revised in S1-06.* `run_job` is a bound task with `max_retries=None`, so Celery's own limit
+never cuts in. Fiction Kit decides whether a failed attempt is retried, then calls
+`self.retry(countdown=...)`, which re-sends the same message with the same id, queue, label
+and time limits.
+
+| Laravel | Fiction Kit |
 |---|---|
-| `tries = N` (counts every attempt) | `max_retries = N - 1` (counts only retries) |
-| `tries = 0` (unlimited) | `max_retries = None` |
+| `tries = N` (counts every attempt) | Attempt = Celery's `request.retries + 1`; retried while attempt < N |
+| `tries = 0` (unlimited) | Retried forever |
+| `maxExceptions` | A second cap on attempts (without `release()`, every retry follows an exception) |
 | `backoff = 10` or `[1, 5, 10]` | `countdown` on each retry; the last list value repeats |
-| `timeout` | `soft_time_limit` and `time_limit` |
-| `retry_until()` (a method, evaluated at dispatch) | `expires` |
+| `timeout` | `soft_time_limit = timeout`, `time_limit = timeout + 5` |
+| `retryUntil()` | Evaluated at dispatch, signed into the payload, checked before every attempt and retry |
 
-Built in S1-06.
+`retry_until` was first mapped to Celery's `expires`. It isn't: Celery silently revokes an
+expired message, so `failed()` would never run. Like Laravel, a passed deadline now fails the
+job (`JobDeadlinePassed`) and calls `failed()`, and a retry that would land after the deadline
+fails the job at once. As in Laravel, a deadline takes precedence over `tries`.
+
+The soft limit raises `SoftTimeLimitExceeded` inside `handle()`, so it is an ordinary
+failure: retries and `failed()` apply. The hard limit, 5 seconds later, kills a job that
+ignores it; that job's `failed()` can't run.
 
 ### 6. Late acknowledgement
 
@@ -89,6 +102,8 @@ reserved jobs.
   `fiction_kit.run_job`. S1-03 may set a readable label (e.g. the job class) through
   `shadow`, which changes only how the task is displayed.
 - **Celery time limits need the prefork pool on Unix.** Documented under known differences.
+- **Redelivery isn't an attempt.** A job redelivered after a worker crash keeps its retry
+  count, while Laravel counts each reservation as an attempt.
 
 ## Alternatives rejected
 
