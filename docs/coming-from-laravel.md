@@ -28,6 +28,7 @@ Python. Use this page to find the Fiction Kit name for something you already kno
 | `->afterCommit()`, `->beforeCommit()`, `$afterCommit` | `.after_commit()`, `.before_commit()`, `after_commit = False`. On by default | Available |
 | `config/queue.php` connections | `FICTION["queue"]["connections"]` (`redis`, `rabbitmq`, `sync`) | Available |
 | `php artisan queue:work` | `fiction queue:work` | Available |
+| `php artisan make:job ProcessPodcast` | `fiction make:job ProcessPodcast --app=podcasts` | Available |
 | `queue:failed`, `queue:retry` | `fiction queue:failed`, `queue:retry` | Planned, 0.1.0 |
 | `Bus::chain([...])`, `Queue::fake()` | `Bus.chain([...])`, `Queue.fake()` | Planned, 0.1.0 |
 | `Mail::to($user)->queue(new OrderShipped($order))` | `Mail.to(user).queue(OrderShipped(order))` | Planned, 0.2.0 |

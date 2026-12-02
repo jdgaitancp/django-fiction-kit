@@ -101,6 +101,22 @@ stored as references and loaded fresh from the database. Only the values listed 
 [Payloads and security](payloads.md) can be stored, and the job class itself must be
 defined at module level.
 
+## Generating a job
+
+```text
+python manage.py fiction make:job ProcessPodcast --app=podcasts
+```
+
+This creates `podcasts/jobs/process_podcast.py` with a `ProcessPodcast` job to fill in (and
+`podcasts/jobs/__init__.py` if it's missing). Import it from
+`podcasts.jobs.process_podcast`.
+
+- `--app` is required: Django has no single `app/` folder like Laravel. Use the app's label.
+- The name must be PascalCase. The file name is its snake_case form.
+- An existing file is never overwritten unless you pass `--force`.
+- If the app already has a `jobs.py` module, move it into a `jobs/` package first; a module
+  and a package with the same name would make imports ambiguous.
+
 ## Options
 
 Set options as class attributes. An instance can override one, e.g. `self.queue = "audio"`

@@ -137,6 +137,8 @@ def test_list_groups_commands_by_namespace_with_their_help() -> None:
         " demo",
         "  demo:fail   Always fail.",
         "  demo:greet  Greet someone by name.",
+        " make",
+        "  make:job    Create a new job class in an app's jobs package.",
         " queue",
         "  queue:work  Start a Celery worker that processes queued jobs.",
     ]

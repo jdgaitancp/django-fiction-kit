@@ -149,7 +149,8 @@ Order: S1-05 is done before S1-03 and S1-04, because dispatch needs connections 
   - `retry_until()` is **not** Celery `expires` (that drops jobs silently): it's signed into the payload and enforced in `run_job`, calling `failed()`. A deadline overrides `tries`, as in Laravel.
 - [x] **S1-07** `fiction queue:work`: wraps `celery worker` and translates Laravel flags (`--queue`, `--concurrency`, `--timeout`, `--tries`, `--max-jobs`). Each flag Celery can't honour is documented.
   - The app comes from `FICTION["queue"]["celery_app"]`. `--timeout` defaults to 60 like Laravel; `--tries` reaches `run_job` through the `fiction_default_tries` app setting. End-to-end test runs the command in a subprocess against Redis.
-- [ ] **S1-08** `make:job` stub generator.
+- [x] **S1-08** `make:job` stub generator.
+  - `make:job Name --app=<label>` writes `<app>/jobs/<snake_name>.py` from a packaged stub (`fiction_kit/stubs/job.py-tpl`). PascalCase names only, `--app` required, no overwrite without `--force`, refuses to shadow an existing `jobs.py`. The writer (`support/stubs.py`) is reusable by the other `make:*` commands.
 
 Worker integration tests use Celery's own `celery.contrib.testing.worker.start_worker` (no extra dependency).
 A digest-pinned Redis service joins CI in Sprint 1. RabbitMQ follows in S2-07.

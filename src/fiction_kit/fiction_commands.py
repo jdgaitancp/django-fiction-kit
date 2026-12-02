@@ -15,6 +15,7 @@ from fiction_kit.queue.worker import (
     WorkerOptions,
     prepare_worker,
 )
+from fiction_kit.support.stubs import StubError, make_class
 
 # Space between the name column and the help column.
 COLUMN_GAP = 2
@@ -118,6 +119,30 @@ class QueueWorkCommand(FictionCommand):
             f"{', '.join(worker.queues)}"
         )
         worker.app.worker_main(argv=worker.argv)
+
+
+@register
+class MakeJobCommand(FictionCommand):
+    name = "make:job"
+    help = "Create a new job class in an app's jobs package."
+
+    def add_arguments(self, parser: CommandParser) -> None:
+        parser.add_argument("name", help="Class name in PascalCase, e.g. ProcessPodcast.")
+        parser.add_argument("--app", required=True, help="Label of the app to put the job in.")
+        parser.add_argument("--force", action="store_true", help="Overwrite an existing file.")
+
+    def handle(self, **options: object) -> None:
+        try:
+            path = make_class(
+                stub="job.py-tpl",
+                class_name=_typed(options["name"], str),
+                app_label=_typed(options["app"], str),
+                package="jobs",
+                force=_typed(options["force"], bool),
+            )
+        except StubError as error:
+            raise CommandError(str(error)) from None
+        self.stdout.write(self.style.SUCCESS(f"Job created: {path}"))
 
 
 def _typed[T](value: object, expected: type[T]) -> T:
