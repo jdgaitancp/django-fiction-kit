@@ -1,0 +1,46 @@
+# django-fiction-kit
+
+Laravel-style **queues, mail, notifications, scheduling and broadcasting** for Django.
+
+> Status: pre-alpha. Only the package skeleton exists. See [`docs/PLAN.md`](docs/PLAN.md)
+> for the sprint plan and what each release will contain.
+
+## Goals
+
+If you know Laravel, you should feel at home:
+
+```python
+# Planned API (not implemented yet)
+user.notify(InvoicePaid(invoice))
+Mail.to(user).queue(OrderShipped(order))
+ProcessPodcast(podcast).dispatch().on_queue("audio")
+schedule.command("reports:daily").daily_at("06:00").without_overlapping()
+broadcast(OrderShipmentStatusUpdated(order)).to_others()
+```
+
+Under the hood: Celery (Redis or RabbitMQ) for queues, Celery Beat for scheduling, Django's
+email backends for mail, and the Pusher protocol (Soketi, Laravel Reverb, Pusher, Ably) for
+broadcasting, so the frontend can use `laravel-echo` unchanged.
+
+## Requirements
+
+- Python 3.12+
+- Django 5.2 LTS, 6.0 or 6.1
+- PostgreSQL
+
+## Development
+
+```bash
+uv sync                                   # install the package and dev tools
+uv run ruff check . && uv run ruff format --check .
+uv run mypy
+uv run pytest                             # coverage must stay >= 90%
+uv run pip-audit
+```
+
+Work is test-first: write a failing pytest test, then the code. Commits follow
+[Conventional Commits](https://www.conventionalcommits.org/).
+
+## License
+
+MIT. See [LICENSE](LICENSE).
