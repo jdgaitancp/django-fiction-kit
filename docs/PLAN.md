@@ -110,7 +110,10 @@ Goal: the shared core that every feature depends on.
   - `fiction_kit.signing.sign(value, purpose=...)` / `unsign(token, purpose=...)`. Tokens are `<json>:<signature>` (readable, HMAC-SHA256).
   - Per-purpose salt (`fiction_kit.signing.<purpose>`), keyed by `SECRET_KEY` with `SECRET_KEY_FALLBACKS` for rotation. No expiry, no compression.
   - The signature is verified before decoding. Failures raise `InvalidSignature` (a `PayloadError`) without payload details.
-- [ ] **S0-06** `fiction` management command: subcommand router, `fiction list`, and a registry that other modules plug into.
+- [x] **S0-06** `fiction` management command: subcommand router, `fiction list`, and a registry that other modules plug into.
+  - Public API in `fiction_kit.console`: subclass `FictionCommand` (`name`, `help`, `add_arguments`, `handle`) and decorate it with `@register`.
+  - Commands live in a `fiction_commands` module of any installed app and are autodiscovered (built-ins too). Registering a name twice raises `ImproperlyConfigured`.
+  - `fiction list` (and a bare `fiction`) groups commands by namespace, like `php artisan`. Unknown names get a "did you mean" hint. Django options (`--settings`, `--verbosity`) go before the subcommand.
 - [ ] **S0-07** `docs/` skeleton: index, configuration, "Coming from Laravel" mapping page.
 - [ ] **S0-08** Pre-commit config matching the Django template. *(needs approval)*
 
