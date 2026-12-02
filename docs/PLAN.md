@@ -106,7 +106,10 @@ Goal: the shared core that every feature depends on.
   - Enums are stored as `module:Qualname` and must be module-level. Decoding imports the module, so only signed payloads may be decoded (S0-05).
   - Strict: naive datetimes (with `USE_TZ`), non-finite floats, non-`str` dict keys, the reserved `__fiction__` key and any other type raise `TypeError`.
   - A deleted model raises a typed `ModelNotFound` error (Laravel's `deleteWhenMissingModels` option comes later). Malformed payloads raise `InvalidPayload`. Error messages never include payload values.
-- [ ] **S0-05** Payload signing: sign and verify payloads with `django.core.signing`. Tampered payloads are rejected.
+- [x] **S0-05** Payload signing: sign and verify payloads with `django.core.signing`. Tampered payloads are rejected.
+  - `fiction_kit.signing.sign(value, purpose=...)` / `unsign(token, purpose=...)`. Tokens are `<json>:<signature>` (readable, HMAC-SHA256).
+  - Per-purpose salt (`fiction_kit.signing.<purpose>`), keyed by `SECRET_KEY` with `SECRET_KEY_FALLBACKS` for rotation. No expiry, no compression.
+  - The signature is verified before decoding. Failures raise `InvalidSignature` (a `PayloadError`) without payload details.
 - [ ] **S0-06** `fiction` management command: subcommand router, `fiction list`, and a registry that other modules plug into.
 - [ ] **S0-07** `docs/` skeleton: index, configuration, "Coming from Laravel" mapping page.
 - [ ] **S0-08** Pre-commit config matching the Django template. *(needs approval)*
