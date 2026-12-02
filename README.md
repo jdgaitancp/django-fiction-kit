@@ -14,7 +14,7 @@ If you know Laravel, you should feel at home:
 # Planned API (not implemented yet)
 user.notify(InvoicePaid(invoice))
 Mail.to(user).queue(OrderShipped(order))
-ProcessPodcast(podcast).dispatch().on_queue("audio")
+ProcessPodcast(podcast).on_queue("audio").dispatch()
 schedule.command("reports:daily").daily_at("06:00").without_overlapping()
 broadcast(OrderShipmentStatusUpdated(order)).to_others()
 ```
@@ -40,6 +40,13 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy
 uv run pytest                             # coverage must stay >= 90%
 uv run pip-audit
+```
+
+The Redis integration tests start a real Celery worker. They run when `REDIS_URL` is set
+(CI does) and are skipped otherwise:
+
+```bash
+REDIS_URL=redis://localhost:6379/15 uv run pytest
 ```
 
 Tests need a running PostgreSQL (15 or newer). They connect to `DATABASE_URL`, which defaults to

@@ -545,6 +545,7 @@ redis = [
 [package.dev-dependencies]
 dev = [
     { name = "celery-types" },
+    { name = "django-fiction-kit", extra = ["redis"] },
     { name = "django-stubs", extra = ["compatible-mypy"] },
     { name = "mypy" },
     { name = "pip-audit" },
@@ -567,6 +568,7 @@ provides-extras = ["redis"]
 [package.metadata.requires-dev]
 dev = [
     { name = "celery-types", specifier = ">=0.26.0" },
+    { name = "django-fiction-kit", extras = ["redis"] },
     { name = "django-stubs", extras = ["compatible-mypy"], specifier = ">=6.1.2" },
     { name = "mypy", specifier = ">=2.4.1" },
     { name = "pip-audit", specifier = ">=2.10.1" },

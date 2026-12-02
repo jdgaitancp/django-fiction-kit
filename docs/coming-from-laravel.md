@@ -22,7 +22,8 @@ Python. Use this page to find the Fiction Kit name for something you already kno
 | `SerializesModels` | Models stored by reference and re-fetched (see [Payloads](payloads.md)) | Available |
 | Serialized job payloads | Signed JSON payloads (`fiction_kit.signing`) | Available |
 | `ShouldBeEncrypted` | No equivalent yet: payloads are signed (tamper-proof) but **not encrypted** | Not planned for 1.0 |
-| `ProcessPodcast::dispatch($podcast)->onQueue('audio')` | `ProcessPodcast(podcast).dispatch().on_queue("audio")` | Planned, 0.1.0 |
+| `ProcessPodcast::dispatch($podcast)->onQueue('audio')` | `ProcessPodcast(podcast).on_queue("audio").dispatch()` | Planned, 0.1.0 |
+| `config/queue.php` connections | `FICTION["queue"]["connections"]` (`redis`, `rabbitmq`, `sync`) | Available |
 | `php artisan queue:work`, `queue:failed`, `queue:retry` | `fiction queue:work`, `queue:failed`, `queue:retry` | Planned, 0.1.0 |
 | `Bus::chain([...])`, `Queue::fake()` | `Bus.chain([...])`, `Queue.fake()` | Planned, 0.1.0 |
 | `Mail::to($user)->queue(new OrderShipped($order))` | `Mail.to(user).queue(OrderShipped(order))` | Planned, 0.2.0 |
@@ -47,6 +48,12 @@ These are deliberate. They're documented here rather than hidden.
   guarantee. Scheduled callables must be importable dotted paths, not closures.
 - **Broadcasting:** the client side uses `laravel-echo` with its Pusher connector, against
   Pusher, Soketi, Laravel Reverb or Ably. Django Channels isn't supported in 1.0.
+- **Dispatching:** `dispatch()` is the last call in the chain, after the options:
+  `Job(...).on_queue("audio").dispatch()`. Laravel sends the job when its `PendingDispatch` is
+  destroyed, so options can follow `dispatch()`. Python has no reliable equivalent.
+- **`retry_after`:** defaults to 3600 seconds (Celery's `visibility_timeout`), not Laravel's 90.
+  Celery only acknowledges a job once it finishes, so Redis would deliver any job still running
+  or delayed past `retry_after` a second time.
 - **Payloads:** they're signed JSON, never PHP-style serialized objects. Only the types listed
   in [Payloads and security](payloads.md) can be passed to a job.
 - **Command options:** Django's global options (`--settings`, `--verbosity`) go before the

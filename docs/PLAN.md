@@ -132,9 +132,14 @@ Goal: dispatch a Laravel-style job and have a Celery worker run it.
   - Methods: `handle()`, `failed(exc)`, `retry_until()` (a method returning `datetime | None`, like Laravel's `retryUntil()`).
   - Attributes: `tries`, `backoff` (int or list), `timeout`, `max_exceptions`, `queue`, `connection`, `after_commit`. `tries` and `timeout` default to `None`, meaning the worker's `--tries` / `--timeout`.
   - Options are checked when a subclass is defined. The payload is the class path plus the instance `__dict__`, and the worker rebuilds the job without calling `__init__`.
-- [ ] **S1-03** `PendingDispatch`: `Job(...).dispatch()`, `.on_queue()`, `.on_connection()`, `.delay(seconds|timedelta|datetime)`, `.after_commit()` / `.before_commit()`, `dispatch_sync()`, `dispatch_if()` / `dispatch_unless()`.
+Order: S1-05 is done before S1-03 and S1-04, because dispatch needs connections to send to.
+
+- [ ] **S1-03** `PendingDispatch`: options first, `dispatch()` last (Python has no reliable destructor to send on, unlike Laravel): `Job(...).on_queue("audio").delay(60).dispatch()`. Also `.on_connection()`, `.delay(seconds|timedelta|datetime)`, `.after_commit()` / `.before_commit()`, `dispatch_sync()`, `dispatch_if()` / `dispatch_unless()`.
 - [ ] **S1-04** `after_commit` is on by default (`transaction.on_commit`). Tests cover rollback, meaning the job is never sent.
-- [ ] **S1-05** Connections: map `FICTION["queue"]["connections"]` to brokers (`redis`, `rabbitmq`, `sync`), plus a helper that configures the project's own Celery app.
+- [x] **S1-05** Connections: map `FICTION["queue"]["connections"]` to brokers (`redis`, `rabbitmq`, `sync`), plus a helper that configures the project's own Celery app.
+  - Typed `QueueConfig` schema. No `queue` section means one `sync` connection. Redis `retry_after` maps to `visibility_timeout`, default 3600.
+  - `get_connection(name)` returns a broker or sync connection. `configure_celery(app)` forces JSON and points the app at the default broker.
+  - Real-worker test on Redis via `start_worker`, run in CI against a digest-pinned `redis:8.12.0` service (skipped locally without `REDIS_URL`).
 - [ ] **S1-06** Retry and timeout mapping:
   - `tries` and `backoff` map to Celery retries and countdown.
   - `timeout` maps to `soft_time_limit` / `time_limit`.

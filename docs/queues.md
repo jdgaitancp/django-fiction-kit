@@ -1,7 +1,41 @@
 # Queues
 
-> **In progress for 0.1.0** (Sprints 1–2 in the [build plan](PLAN.md)). The `Job` class
-> exists. Dispatching, workers, retries and failed jobs are still being built.
+> **In progress for 0.1.0** (Sprints 1–2 in the [build plan](PLAN.md)). The `Job` class,
+> connections and the Celery setup exist. Dispatching, workers, retries and failed jobs are
+> still being built.
+
+## Setting up Celery
+
+Fiction Kit doesn't create a Celery app: your project keeps its own, and every job runs
+through one task, `fiction_kit.run_job`. Call `configure_celery()` after loading your Celery
+settings:
+
+```python
+# proj/celery.py
+import os
+
+from celery import Celery
+
+from fiction_kit.queue import configure_celery
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "proj.settings")
+
+app = Celery("proj")
+app.config_from_object("django.conf:settings", namespace="CELERY")
+configure_celery(app)
+app.autodiscover_tasks()
+```
+
+`configure_celery()`:
+
+- forces JSON for messages and results, and refuses any other content type, pickle included;
+- points the app at your default connection's broker URL and queue (unless it's `sync`), and
+  sets Redis's `visibility_timeout` from `retry_after`.
+
+It overrides `CELERY_BROKER_URL` and the serializer settings, so `FICTION["queue"]` is the
+one place to configure them. Connections are described in
+[Configuration](configuration.md#queue). A job sent to a connection other than the default
+opens its own broker connection for each dispatch.
 
 ## Writing a job
 
@@ -19,11 +53,11 @@ class ProcessPodcast(Job):
     def __init__(self, podcast: Podcast) -> None:
         self.podcast = podcast
 
-    def handle(self) -> None:
-        ...  # do the work
+    def handle(self) -> None: ...  # do the work
 
-    def failed(self, exc: BaseException) -> None:
-        ...  # notify someone; called once the job has failed for good
+    def failed(
+        self, exc: BaseException
+    ) -> None: ...  # notify someone; called once the job has failed for good
 ```
 
 The job's attributes are stored in a signed JSON payload. When a worker runs the job, it

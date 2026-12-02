@@ -67,6 +67,8 @@ addopts = "--cov=fiction_kit --cov-report=term-missing --cov-fail-under=90 -q"
 [dependency-groups]
 dev = [
     "celery-types>=0.26.0",
+    # The redis extra, so tests can reach a real Redis broker.
+    "django-fiction-kit[redis]",
     "django-stubs[compatible-mypy]>=6.1.2",
     "mypy>=2.4.1",
     "pip-audit>=2.10.1",

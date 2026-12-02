@@ -39,6 +39,10 @@ whichever app the project defines (the usual `proj/celery.py`). The Django app's
 imports `fiction_kit.queue.tasks`, because Celery's `autodiscover_tasks()` only finds
 `<app>.tasks` modules, and a worker that doesn't know the task drops the message.
 
+`configure_celery(app)` (S1-05) points the app at the default connection's broker. Jobs for
+another connection are published with `send_task(..., connection=app.connection_for_write(url))`,
+so one app can send to several brokers. Each worker consumes from one broker.
+
 ### 4. Payload: class path plus instance attributes
 
 Like Laravel, which serializes a job object's properties, the payload holds the job's

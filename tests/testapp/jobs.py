@@ -40,3 +40,13 @@ class BrokenFailedHook(Job):
 
 class NotAJob:
     """Importable but not a Job: payloads naming it must be rejected."""
+
+
+class RecordJob(Job):
+    """Records a value when handled; no database, so a worker thread can run it."""
+
+    def __init__(self, value: str) -> None:
+        self.value = value
+
+    def handle(self) -> None:
+        handled.append(("record", self.value))

@@ -15,19 +15,20 @@ def test_missing_fiction_setting_gives_empty_defaults_for_every_section() -> Non
 
     config = get_config()
 
-    for name in SECTION_NAMES:
+    for name in ("broadcast", "mail", "schedule"):
         assert dict(getattr(config, name)) == {}
+    # The queue section has its own schema and defaults to one sync connection.
+    assert config.queue.default == "sync"
 
 
 def test_configured_sections_are_exposed_and_missing_ones_default_to_empty() -> None:
-    fiction = {"queue": {"default": "redis"}, "schedule": {"timezone": "America/Managua"}}
+    fiction = {"mail": {"default": "smtp"}, "schedule": {"timezone": "America/Managua"}}
 
     with override_settings(FICTION=fiction):
         config = get_config()
 
-    assert config.queue["default"] == "redis"
+    assert config.mail["default"] == "smtp"
     assert config.schedule["timezone"] == "America/Managua"
-    assert dict(config.mail) == {}
     assert dict(config.broadcast) == {}
 
 
@@ -87,23 +88,23 @@ def test_error_messages_never_include_configured_values(fiction: Any) -> None:
 
 
 def test_config_is_immutable() -> None:
-    with override_settings(FICTION={"queue": {"default": "redis"}}):
+    with override_settings(FICTION={"schedule": {"timezone": "UTC"}}):
         config = get_config()
 
     with pytest.raises(dataclasses.FrozenInstanceError):
-        config.queue = {}  # type: ignore[misc]  # asserting the runtime guard mypy also enforces
+        config.schedule = {}  # type: ignore[misc]  # asserting the runtime guard mypy also enforces
     with pytest.raises(TypeError):
-        config.queue["default"] = "sync"  # type: ignore[index]  # same: read-only mapping
+        config.schedule["timezone"] = "x"  # type: ignore[index]  # same: read-only mapping
 
 
 def test_config_is_isolated_from_later_changes_to_the_settings_dict() -> None:
-    fiction = {"queue": {"connections": {"redis": {"host": "a"}}}}
+    fiction = {"schedule": {"options": {"host": "a"}}}
 
     with override_settings(FICTION=fiction):
         config = get_config()
-        fiction["queue"]["connections"]["redis"]["host"] = "b"
+        fiction["schedule"]["options"]["host"] = "b"
 
-    assert config.queue["connections"] == {"redis": {"host": "a"}}
+    assert config.schedule["options"] == {"host": "a"}
 
 
 def test_config_is_cached_between_calls() -> None:
@@ -112,11 +113,11 @@ def test_config_is_cached_between_calls() -> None:
 
 
 def test_cache_resets_when_fiction_setting_changes() -> None:
-    with override_settings(FICTION={"queue": {"default": "redis"}}):
-        assert get_config().queue["default"] == "redis"
-        with override_settings(FICTION={"queue": {"default": "sync"}}):
-            assert get_config().queue["default"] == "sync"
-        assert get_config().queue["default"] == "redis"
+    with override_settings(FICTION={"schedule": {"timezone": "UTC"}}):
+        assert get_config().schedule["timezone"] == "UTC"
+        with override_settings(FICTION={"schedule": {"timezone": "America/Managua"}}):
+            assert get_config().schedule["timezone"] == "America/Managua"
+        assert get_config().schedule["timezone"] == "UTC"
 
 
 def test_invalid_config_fails_at_app_startup() -> None:
