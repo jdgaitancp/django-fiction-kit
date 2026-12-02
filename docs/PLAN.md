@@ -114,7 +114,8 @@ Goal: the shared core that every feature depends on.
   - Public API in `fiction_kit.console`: subclass `FictionCommand` (`name`, `help`, `add_arguments`, `handle`) and decorate it with `@register`.
   - Commands live in a `fiction_commands` module of any installed app and are autodiscovered (built-ins too). Registering a name twice raises `ImproperlyConfigured`.
   - `fiction list` (and a bare `fiction`) groups commands by namespace, like `php artisan`. Unknown names get a "did you mean" hint. Django options (`--settings`, `--verbosity`) go before the subcommand.
-- [ ] **S0-07** `docs/` skeleton: index, configuration, "Coming from Laravel" mapping page.
+- [x] **S0-07** `docs/` skeleton: index, configuration, "Coming from Laravel" mapping page.
+  - Plain Markdown (no docs tooling yet). Also covers console commands and payloads/security, plus "planned" placeholder pages for each feature.
 - [ ] **S0-08** Pre-commit config matching the Django template. *(needs approval)*
 
 **Done when:** config, codec and command router are tested on Postgres in CI.

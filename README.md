@@ -2,7 +2,8 @@
 
 Laravel-style **queues, mail, notifications, scheduling and broadcasting** for Django.
 
-> Status: pre-alpha. Only the package skeleton exists. See [`docs/PLAN.md`](docs/PLAN.md)
+> Status: pre-alpha. Only the foundations exist (configuration, signed JSON payloads and the
+> `fiction` command). See the [documentation](docs/index.md), and [`docs/PLAN.md`](docs/PLAN.md)
 > for the sprint plan and what each release will contain.
 
 ## Goals
