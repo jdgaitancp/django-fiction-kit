@@ -28,12 +28,37 @@ jobs:
       - run: uv build
 
   tests:
+    name: tests (py${{ matrix.python }}, django ${{ matrix.django }}, pg ${{ matrix.postgres }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         python: ["3.12", "3.13", "3.14"]
         django: ["5.2", "6.0", "6.1"]
+        postgres: ["19"]
+        postgres-image: ["postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e"]
+        include:
+          # Oldest supported PostgreSQL, tested once with the oldest Python and Django.
+          - python: "3.12"
+            django: "5.2"
+            postgres: "15"
+            postgres-image: "postgres:15.20@sha256:868b5ee219026c0f34c99d696d4494ccb3705cf1a18bed1e0b9de64d9c011ccd"
+    services:
+      postgres:
+        image: ${{ matrix.postgres-image }}
+        env:
+          # Throwaway credentials for a CI-only container that is destroyed after the job.
+          POSTGRES_USER: fiction
+          POSTGRES_PASSWORD: fiction
+          POSTGRES_DB: fiction_kit
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U fiction -d fiction_kit"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://fiction:fiction@localhost:5432/fiction_kit
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3

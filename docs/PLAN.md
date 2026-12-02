@@ -33,6 +33,7 @@ Each one is added **in the sprint that first uses it**, not before.
 | `markdown` | Markdown mail | extra `[mail]` | 4 |
 | `css-inline` | Inline CSS in HTML mail | extra `[mail]` | 4 |
 | `pusher` | Pusher-protocol broadcast driver | extra `[pusher]` | 8 |
+| `psycopg[binary]` | Run tests against PostgreSQL | dev | 0 |
 
 RabbitMQ needs no extra Python package (Celery's `kombu`/`amqp` already support it).
 
@@ -42,7 +43,6 @@ Ask before adding them. Each row says which sprint needs it.
 
 | Package / tool | Why | Sprint |
 |---|---|---|
-| `psycopg[binary]` (dev) | Run tests against PostgreSQL | 0 |
 | `pre-commit` (dev) | Same hooks as the Django template | 0 |
 | `celery-types` (dev) | Type stubs so mypy strict covers Celery | 1 |
 | `pytest-celery` or own fixture (dev) | Start a real worker in integration tests | 2 |
@@ -95,7 +95,7 @@ src/fiction_kit/
 Goal: the shared core that every feature depends on.
 
 - [x] **S0-01** Package skeleton: `pyproject.toml` (uv), `fiction_kit` app, ruff/mypy/pytest config, smoke tests, CI matrix (3 Python × 3 Django), README, MIT licence, git repo.
-- [ ] **S0-02** PostgreSQL test database: `tests/settings.py` reads `DATABASE_URL`, CI gets a Postgres service, plus one DB smoke test. *(needs `psycopg` approval)*
+- [x] **S0-02** PostgreSQL test database: `tests/settings.py` reads `DATABASE_URL` (default `postgres://localhost:5432/fiction_kit`), CI gets a digest-pinned Postgres service (19 for the full matrix, plus one job on 15 with Python 3.12 / Django 5.2), plus one DB smoke test.
 - [ ] **S0-03** `fiction_kit.conf`: typed, validated `FICTION` settings with defaults. Invalid config raises `ImproperlyConfigured` with a clear message. The cache resets on Django's `setting_changed` signal.
 - [ ] **S0-04** `fiction_kit.serialization`: JSON-only payload codec.
   - Model instances are stored as `{"model": "app_label.Model", "pk": ...}` and re-fetched on decode (`SerializesModels`).

@@ -38,6 +38,14 @@ uv run pytest                             # coverage must stay >= 90%
 uv run pip-audit
 ```
 
+Tests need a running PostgreSQL (15 or newer). They connect to `DATABASE_URL`, which defaults to
+`postgres://localhost:5432/fiction_kit` as your OS user. The test runner creates and drops
+its own `test_fiction_kit` database, so the role needs `CREATEDB`. Point the tests elsewhere with:
+
+```bash
+DATABASE_URL=postgres://user:password@host:5432/fiction_kit uv run pytest
+```
+
 Work is test-first: write a failing pytest test, then the code. Commits follow
 [Conventional Commits](https://www.conventionalcommits.org/).
 
