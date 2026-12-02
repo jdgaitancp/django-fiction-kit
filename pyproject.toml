@@ -61,6 +61,7 @@ dev = [
     "django-stubs[compatible-mypy]>=6.1.2",
     "mypy>=2.4.1",
     "pip-audit>=2.10.1",
+    "pre-commit>=4.7.0",
     "psycopg[binary]>=3.3.9",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",

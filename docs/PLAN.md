@@ -34,6 +34,7 @@ Each one is added **in the sprint that first uses it**, not before.
 | `css-inline` | Inline CSS in HTML mail | extra `[mail]` | 4 |
 | `pusher` | Pusher-protocol broadcast driver | extra `[pusher]` | 8 |
 | `psycopg[binary]` | Run tests against PostgreSQL | dev | 0 |
+| `pre-commit` | Git hooks adapted from the Django template | dev | 0 |
 
 RabbitMQ needs no extra Python package (Celery's `kombu`/`amqp` already support it).
 
@@ -43,7 +44,6 @@ Ask before adding them. Each row says which sprint needs it.
 
 | Package / tool | Why | Sprint |
 |---|---|---|
-| `pre-commit` (dev) | Same hooks as the Django template | 0 |
 | `celery-types` (dev) | Type stubs so mypy strict covers Celery | 1 |
 | `pytest-celery` or own fixture (dev) | Start a real worker in integration tests | 2 |
 | `time-machine` (dev) | Freeze time in scheduler tests | 7 |
@@ -116,7 +116,9 @@ Goal: the shared core that every feature depends on.
   - `fiction list` (and a bare `fiction`) groups commands by namespace, like `php artisan`. Unknown names get a "did you mean" hint. Django options (`--settings`, `--verbosity`) go before the subcommand.
 - [x] **S0-07** `docs/` skeleton: index, configuration, "Coming from Laravel" mapping page.
   - Plain Markdown (no docs tooling yet). Also covers console commands and payloads/security, plus "planned" placeholder pages for each feature.
-- [ ] **S0-08** Pre-commit config matching the Django template. *(needs approval)*
+- [x] **S0-08** Pre-commit config matching the Django template.
+  - Same generic checks as the template (`pre-commit-hooks` v6.0.0, pinned by commit SHA). Its frontend hooks are dropped.
+  - Ruff, ruff format and mypy run as local `uv run` hooks, so they use the versions locked in `uv.lock`, like CI.
 
 **Done when:** config, codec and command router are tested on Postgres in CI.
 
@@ -275,5 +277,5 @@ Goal: production readiness.
 ## 7. Open items
 
 - Approvals listed in "Dependencies still awaiting approval".
-- GitHub repository and remote (none yet, and nothing is pushed).
+- GitHub repository: `jdgaitancp/django-fiction-kit` (remote `origin`). CI runs on pushes to `main` and on pull requests.
 - PyPI account and trusted-publisher setup (Sprint 10).

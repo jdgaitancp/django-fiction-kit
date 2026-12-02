@@ -33,6 +33,7 @@ broadcasting, so the frontend can use `laravel-echo` unchanged.
 
 ```bash
 uv sync                                   # install the package and dev tools
+uv run pre-commit install                 # run ruff, mypy and file checks on each commit
 uv run ruff check . && uv run ruff format --check .
 uv run mypy
 uv run pytest                             # coverage must stay >= 90%
