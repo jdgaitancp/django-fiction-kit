@@ -1,5 +1,3 @@
-from collections.abc import Iterator
-
 import pytest
 
 from fiction_kit import signing
@@ -13,12 +11,7 @@ from tests.testapp.models import Author
 
 FORGED_TOKEN = '{"job": "tests.testapp.jobs:SendWelcome", "data": {}}:forged'
 
-
-@pytest.fixture(autouse=True)
-def clear_job_log() -> Iterator[None]:
-    jobs.handled.clear()
-    yield
-    jobs.handled.clear()
+pytestmark = pytest.mark.usefixtures("job_log")
 
 
 @pytest.fixture

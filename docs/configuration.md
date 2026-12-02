@@ -35,13 +35,13 @@ FICTION = {
         "connections": {
             "redis": {
                 "driver": "redis",
-                "url": env("REDIS_URL"),       # redis:// or rediss://
-                "queue": "default",            # optional, default "default"
-                "retry_after": 3600,           # optional, seconds; see below
+                "url": env("REDIS_URL"),  # redis:// or rediss://
+                "queue": "default",  # optional, default "default"
+                "retry_after": 3600,  # optional, seconds; see below
             },
             "rabbitmq": {
                 "driver": "rabbitmq",
-                "url": env("RABBITMQ_URL"),    # amqp:// or amqps://
+                "url": env("RABBITMQ_URL"),  # amqp:// or amqps://
                 "queue": "default",
             },
             "sync": {"driver": "sync"},

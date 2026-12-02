@@ -3,6 +3,10 @@
 import datetime
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from fiction_kit.queue.dispatch import Delay, PendingDispatch
 
 
 class Job(ABC):
@@ -46,6 +50,46 @@ class Job(ABC):
         """The time after which the job is no longer attempted, computed at dispatch.
         ``None`` means no deadline."""
         return None
+
+    # Dispatching: set options, then call dispatch(), e.g.
+    # ProcessPodcast(podcast).on_queue("audio").delay(60).dispatch()
+
+    def on_queue(self, queue: str) -> "PendingDispatch":
+        return self._pending().on_queue(queue)
+
+    def on_connection(self, connection: str) -> "PendingDispatch":
+        return self._pending().on_connection(connection)
+
+    def delay(self, delay: "Delay") -> "PendingDispatch":
+        return self._pending().delay(delay)
+
+    def before_commit(self) -> "PendingDispatch":
+        # No after_commit() here: that name is the option. PendingDispatch has both.
+        return self._pending().before_commit()
+
+    def dispatch(self) -> None:
+        self._pending().dispatch()
+
+    def dispatch_sync(self) -> None:
+        self._pending().dispatch_sync()
+
+    def dispatch_if(self, condition: bool) -> None:
+        self._pending().dispatch_if(condition)
+
+    def dispatch_unless(self, condition: bool) -> None:
+        self._pending().dispatch_unless(condition)
+
+    def _pending(self) -> "PendingDispatch":
+        # dispatch imports this module (through payload and connections), so import lazily.
+        from fiction_kit.queue.dispatch import PendingDispatch
+
+        return PendingDispatch(self)
+
+
+# Methods an instance attribute must not hide, e.g. `self.delay = 5` would break .delay().
+JOB_METHOD_NAMES = frozenset(
+    name for name, value in vars(Job).items() if callable(value) and not name.startswith("__")
+)
 
 
 def check_options(source: Job | type[Job]) -> None:

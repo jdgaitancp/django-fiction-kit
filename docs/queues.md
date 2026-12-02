@@ -1,8 +1,8 @@
 # Queues
 
-> **In progress for 0.1.0** (Sprints 1–2 in the [build plan](PLAN.md)). The `Job` class,
-> connections and the Celery setup exist. Dispatching, workers, retries and failed jobs are
-> still being built.
+> **In progress for 0.1.0** (Sprints 1–2 in the [build plan](PLAN.md)). Jobs, dispatching,
+> connections and the Celery setup exist. `after_commit`, retries, `queue:work` and failed
+> jobs are still being built.
 
 ## Setting up Celery
 
@@ -97,6 +97,46 @@ class SyncInventory(Job):
 Invalid options, such as `tries = -1` or `backoff = []`, raise `TypeError` or `ValueError`
 when the class is defined, so mistakes show up at import time rather than in a worker.
 
+## Dispatching
+
+Set any options, then call `dispatch()` last:
+
+```python
+ProcessPodcast(podcast).dispatch()
+ProcessPodcast(podcast).on_queue("audio").dispatch()
+ProcessPodcast(podcast).on_connection("rabbitmq").delay(60).dispatch()
+ProcessPodcast(podcast).dispatch_if(user.is_premium)
+ProcessPodcast(podcast).dispatch_unless(podcast.is_processed)
+ProcessPodcast(podcast).dispatch_sync()
+```
+
+| Method | Effect |
+|---|---|
+| `on_queue(name)` | Sets `job.queue`. |
+| `on_connection(name)` | Sets `job.connection`. An unknown name raises `ValueError` at dispatch. |
+| `delay(delay)` | Runs the job no sooner than `delay`: seconds, a `timedelta`, or a `datetime`. |
+| `before_commit()` / `after_commit()` | Sets `job.after_commit`. `Job` has only `before_commit()`, because `after_commit` is the option's name. Both work after any other option. |
+| `dispatch()` | Sends the job to its connection, or the default one. |
+| `dispatch_if(condition)` / `dispatch_unless(condition)` | Dispatches only when `condition` is true / false. |
+| `dispatch_sync()` | Runs the job now, in this process, whatever its connection. |
+
+Unlike Laravel, `dispatch()` must come **last**: Laravel sends a job when its
+`PendingDispatch` object is destroyed, and Python has no reliable equivalent.
+
+Good to know:
+
+- `dispatch()` checks the job's options again, so a bad `self.tries = -1` set in `__init__`
+  fails here instead of in a worker.
+- `delay()` rejects negative and non-finite values, and naive datetimes while `USE_TZ` is on.
+  The `sync` connection ignores delays, as Laravel's does.
+- `dispatch_sync()` sends the job through the same signed payload as a worker, so a job
+  behaves the same whether it runs inline or queued: models are re-fetched and attributes
+  must be serializable.
+- Don't give a job an attribute named like a `Job` method, e.g. `self.delay = 5`. It would
+  hide the method, so dispatching raises `TypeError`.
+- Celery monitoring tools (Flower, events) show the job's class path, such as
+  `myapp.jobs:ProcessPodcast`, instead of the shared `fiction_kit.run_job` task.
+
 ## Failures
 
 If `handle()` raises an exception, the worker calls `failed(exc)` and then re-raises the
@@ -105,7 +145,7 @@ logger, and the job's original exception is the one reported.
 
 ## Coming next
 
-`dispatch()` with `on_queue()`, `delay()` and `after_commit()`, retries and backoff,
+Dispatching after the database transaction commits (`after_commit`), retries and backoff,
 `queue:work`, failed jobs with `queue:failed` / `queue:retry`, unique jobs, job middleware,
 `Bus.chain()` and `Queue.fake()`. See [Coming from Laravel](coming-from-laravel.md) for the
 planned API shape.

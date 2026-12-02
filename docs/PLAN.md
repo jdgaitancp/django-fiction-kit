@@ -134,7 +134,9 @@ Goal: dispatch a Laravel-style job and have a Celery worker run it.
   - Options are checked when a subclass is defined. The payload is the class path plus the instance `__dict__`, and the worker rebuilds the job without calling `__init__`.
 Order: S1-05 is done before S1-03 and S1-04, because dispatch needs connections to send to.
 
-- [ ] **S1-03** `PendingDispatch`: options first, `dispatch()` last (Python has no reliable destructor to send on, unlike Laravel): `Job(...).on_queue("audio").delay(60).dispatch()`. Also `.on_connection()`, `.delay(seconds|timedelta|datetime)`, `.after_commit()` / `.before_commit()`, `dispatch_sync()`, `dispatch_if()` / `dispatch_unless()`.
+- [x] **S1-03** `PendingDispatch`: options first, `dispatch()` last (Python has no reliable destructor to send on, unlike Laravel): `Job(...).on_queue("audio").delay(60).dispatch()`. Also `.on_connection()`, `.delay(seconds|timedelta|datetime)`, `.after_commit()` / `.before_commit()`, `dispatch_sync()`, `dispatch_if()` / `dispatch_unless()`.
+  - `Job` has `before_commit()` only (`after_commit` is the option); `PendingDispatch` has both. `dispatch_sync()` goes through the signed payload like a worker.
+  - Celery's `shadow` shows the job class in monitoring. Attributes that hide `Job` methods are rejected.
 - [ ] **S1-04** `after_commit` is on by default (`transaction.on_commit`). Tests cover rollback, meaning the job is never sent.
 - [x] **S1-05** Connections: map `FICTION["queue"]["connections"]` to brokers (`redis`, `rabbitmq`, `sync`), plus a helper that configures the project's own Celery app.
   - Typed `QueueConfig` schema. No `queue` section means one `sync` connection. Redis `retry_after` maps to `visibility_timeout`, default 3600.

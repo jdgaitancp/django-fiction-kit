@@ -50,3 +50,9 @@ class RecordJob(Job):
 
     def handle(self) -> None:
         handled.append(("record", self.value))
+
+
+class ReportJob(RecordJob):
+    """Sets its queue on the class, like most real jobs."""
+
+    queue = "reports"

@@ -14,14 +14,7 @@ from tests.testapp.models import Author
 
 FORGED_TOKEN = '{"job": "tests.testapp.jobs:FailingJob", "data": {}}:forged'
 
-
-@pytest.fixture(autouse=True)
-def clear_job_log() -> Iterator[None]:
-    jobs.handled.clear()
-    jobs.failures.clear()
-    yield
-    jobs.handled.clear()
-    jobs.failures.clear()
+pytestmark = pytest.mark.usefixtures("job_log")
 
 
 @pytest.fixture

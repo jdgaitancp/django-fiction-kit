@@ -22,7 +22,8 @@ Python. Use this page to find the Fiction Kit name for something you already kno
 | `SerializesModels` | Models stored by reference and re-fetched (see [Payloads](payloads.md)) | Available |
 | Serialized job payloads | Signed JSON payloads (`fiction_kit.signing`) | Available |
 | `ShouldBeEncrypted` | No equivalent yet: payloads are signed (tamper-proof) but **not encrypted** | Not planned for 1.0 |
-| `ProcessPodcast::dispatch($podcast)->onQueue('audio')` | `ProcessPodcast(podcast).on_queue("audio").dispatch()` | Planned, 0.1.0 |
+| `ProcessPodcast::dispatch($podcast)->onQueue('audio')` | `ProcessPodcast(podcast).on_queue("audio").dispatch()` | Available |
+| `dispatchSync()`, `dispatchIf()`, `->delay()`, `->onConnection()` | `dispatch_sync()`, `dispatch_if()`, `.delay()`, `.on_connection()` | Available |
 | `config/queue.php` connections | `FICTION["queue"]["connections"]` (`redis`, `rabbitmq`, `sync`) | Available |
 | `php artisan queue:work`, `queue:failed`, `queue:retry` | `fiction queue:work`, `queue:failed`, `queue:retry` | Planned, 0.1.0 |
 | `Bus::chain([...])`, `Queue::fake()` | `Bus.chain([...])`, `Queue.fake()` | Planned, 0.1.0 |

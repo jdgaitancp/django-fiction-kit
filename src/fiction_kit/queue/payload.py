@@ -6,7 +6,7 @@ job with ``__new__`` and restores its attributes, so ``__init__`` doesn't run tw
 """
 
 from fiction_kit import signing
-from fiction_kit.queue.jobs import Job
+from fiction_kit.queue.jobs import JOB_METHOD_NAMES, Job
 from fiction_kit.serialization import InvalidPayload
 from fiction_kit.support.importing import ClassPathError, class_path, import_class
 
@@ -21,7 +21,14 @@ def sign_job(job: Job) -> str:
     importable or an attribute can't be serialized."""
     if not isinstance(job, Job):
         raise TypeError(f"Only Job instances can be queued, got {type(job).__name__}.")
-    payload = {JOB_KEY: class_path(type(job), kind=JOB_KIND), DATA_KEY: dict(vars(job))}
+    data = dict(vars(job))
+    for name in data:
+        if name in JOB_METHOD_NAMES:
+            raise TypeError(
+                f"{type(job).__qualname__}.{name} hides the Job method of the same name; "
+                "rename the attribute."
+            )
+    payload = {JOB_KEY: class_path(type(job), kind=JOB_KIND), DATA_KEY: data}
     return signing.sign(payload, purpose=PAYLOAD_PURPOSE)
 
 
