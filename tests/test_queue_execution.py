@@ -134,3 +134,17 @@ def test_a_successful_job_neither_retries_nor_fails() -> None:
 
     assert jobs.handled == [("record", "ok")]
     assert jobs.failures == []
+
+
+@pytest.mark.parametrize(("attempt", "retried"), [(1, True), (2, True), (3, False)])
+def test_jobs_without_tries_use_the_workers_default(attempt: int, retried: bool) -> None:
+    token = sign_job(flaky(tries=None))
+    expected = RetryRequested if retried else JobFailedError
+
+    with pytest.raises(expected):
+        execution.run(token, attempt=attempt, allow_retry=True, default_tries=3)
+
+
+def test_a_jobs_own_tries_beat_the_workers_default() -> None:
+    with pytest.raises(JobFailedError):
+        execution.run(sign_job(flaky(tries=1)), attempt=1, allow_retry=True, default_tries=5)

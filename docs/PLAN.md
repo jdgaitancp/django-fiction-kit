@@ -147,7 +147,8 @@ Order: S1-05 is done before S1-03 and S1-04, because dispatch needs connections 
   - `tries` and `backoff` map to Celery retries and countdown. Fiction Kit counts attempts (`max_retries=None`); `max_exceptions` caps them.
   - `timeout` maps to `soft_time_limit = timeout` / `time_limit = timeout + 5`.
   - `retry_until()` is **not** Celery `expires` (that drops jobs silently): it's signed into the payload and enforced in `run_job`, calling `failed()`. A deadline overrides `tries`, as in Laravel.
-- [ ] **S1-07** `fiction queue:work`: wraps `celery worker` and translates Laravel flags (`--queue`, `--concurrency`, `--timeout`, `--tries`, `--max-jobs`). Each flag Celery can't honour is documented.
+- [x] **S1-07** `fiction queue:work`: wraps `celery worker` and translates Laravel flags (`--queue`, `--concurrency`, `--timeout`, `--tries`, `--max-jobs`). Each flag Celery can't honour is documented.
+  - The app comes from `FICTION["queue"]["celery_app"]`. `--timeout` defaults to 60 like Laravel; `--tries` reaches `run_job` through the `fiction_default_tries` app setting. End-to-end test runs the command in a subprocess against Redis.
 - [ ] **S1-08** `make:job` stub generator.
 
 Worker integration tests use Celery's own `celery.contrib.testing.worker.start_worker` (no extra dependency).

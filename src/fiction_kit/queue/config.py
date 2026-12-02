@@ -12,6 +12,7 @@ from typing import Literal
 from django.core.exceptions import ImproperlyConfigured
 
 from fiction_kit.support.config import expect_dict, reject_unknown_keys, unknown_name_message
+from fiction_kit.support.importing import ImportPathError, parse_path
 
 type Driver = Literal["redis", "rabbitmq", "sync"]
 
@@ -31,7 +32,7 @@ CONNECTION_KEYS: Mapping[Driver, tuple[str, ...]] = {
     "rabbitmq": ("driver", "url", "queue"),
     "sync": ("driver",),
 }
-QUEUE_KEYS = ("default", "connections")
+QUEUE_KEYS = ("default", "connections", "celery_app")
 WHERE = "FICTION['queue']"
 
 
@@ -57,6 +58,8 @@ class ConnectionConfig:
 class QueueConfig:
     default: str
     connections: Mapping[str, ConnectionConfig]
+    celery_app: str | None = None
+    """``module:attribute`` path of the project's Celery app, for ``queue:work``."""
 
     def connection(self, name: str | None = None) -> ConnectionConfig:
         """Return the named connection, or the default one. Raises ``ValueError`` for an
@@ -113,7 +116,26 @@ def parse_queue_config(value: object) -> QueueConfig:
         raise ImproperlyConfigured(
             f"{WHERE}['default'] doesn't name a connection. Defined connections: {defined}."
         )
-    return QueueConfig(default=default, connections=MappingProxyType(connections))
+    return QueueConfig(
+        default=default,
+        connections=MappingProxyType(connections),
+        celery_app=_celery_app(section),
+    )
+
+
+def _celery_app(section: dict[object, object]) -> str | None:
+    """The app's path, checked for shape only: importing it at startup could be circular."""
+    path = section.get("celery_app")
+    if path is None:
+        return None
+    message = f"{WHERE}['celery_app'] must be a 'module:attribute' path, e.g. 'proj.celery:app'."
+    if not isinstance(path, str):
+        raise ImproperlyConfigured(message)
+    try:
+        parse_path(path, kind="Celery app")
+    except ImportPathError:
+        raise ImproperlyConfigured(message) from None
+    return path
 
 
 def _parse_connection(name: str, value: object, parent: str) -> ConnectionConfig:

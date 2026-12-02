@@ -5,6 +5,8 @@ from celery import Celery
 from django.test import override_settings
 
 from fiction_kit.queue import configure_celery
+from fiction_kit.queue.celery_config import HARD_TIME_LIMIT_GRACE, apply_connection, hard_time_limit
+from fiction_kit.queue.config import ConnectionConfig
 
 REDIS_URL = "redis://localhost:6379/3"
 
@@ -70,3 +72,24 @@ def test_a_sync_default_leaves_the_broker_alone(app: Celery) -> None:
 
     assert app.conf.broker_url == "redis://project-choice/0"
     assert app.conf.accept_content == ["json"]
+
+
+def test_the_hard_time_limit_follows_the_soft_one_after_a_grace_period() -> None:
+    assert hard_time_limit(60) == 60 + HARD_TIME_LIMIT_GRACE == 65
+
+
+def test_apply_connection_points_the_app_at_a_broker_connection(app: Celery) -> None:
+    connection = ConnectionConfig("r", "redis", REDIS_URL, "high", retry_after=120)
+
+    apply_connection(app, connection)
+
+    assert app.conf.broker_url == REDIS_URL
+    assert app.conf.task_default_queue == "high"
+    assert app.conf.broker_transport_options == {"visibility_timeout": 120}
+
+
+def test_apply_connection_rejects_the_sync_driver(app: Celery) -> None:
+    sync = ConnectionConfig("s", "sync", None, "default", retry_after=None)
+
+    with pytest.raises(ValueError, match="sync"):
+        apply_connection(app, sync)

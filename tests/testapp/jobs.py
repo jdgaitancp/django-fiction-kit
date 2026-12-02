@@ -80,7 +80,7 @@ ATTEMPT = "attempt"
 class FlakyJob(Job):
     """Fails its first ``failures`` attempts, then succeeds. Records each attempt's time."""
 
-    tries = 3
+    tries: int | None = 3
     backoff = [1, 2]
 
     def __init__(self, failures: int) -> None:
@@ -106,3 +106,15 @@ class TimesOutJob(Job):
 
     def handle(self) -> None:
         raise SoftTimeLimitExceeded
+
+
+class WriteFileJob(Job):
+    """Appends a line to a file: a side effect another process can see."""
+
+    def __init__(self, path: str, line: str) -> None:
+        self.path = path
+        self.line = line
+
+    def handle(self) -> None:
+        with open(self.path, "a", encoding="utf-8") as file:
+            file.write(f"{self.line}\n")

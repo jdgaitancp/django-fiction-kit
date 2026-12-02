@@ -24,7 +24,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 
-from fiction_kit.support.importing import ClassPathError, class_path, import_class
+from fiction_kit.support.importing import ImportPathError, class_path, import_class
 
 RESERVED_KEY = "__fiction__"
 
@@ -214,7 +214,7 @@ def _decode_enum(value: Mapping[str, object]) -> enum.Enum:
 def _import_enum(path: str) -> type[enum.Enum]:
     try:
         return import_class(path, enum.Enum, kind="Payload enum")
-    except ClassPathError as error:
+    except ImportPathError as error:
         raise InvalidPayload(str(error)) from None
 
 

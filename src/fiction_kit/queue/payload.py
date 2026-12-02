@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from fiction_kit import signing
 from fiction_kit.queue.jobs import JOB_METHOD_NAMES, Job
 from fiction_kit.serialization import InvalidPayload
-from fiction_kit.support.importing import ClassPathError, class_path, import_class
+from fiction_kit.support.importing import ImportPathError, class_path, import_class
 
 PAYLOAD_PURPOSE = "queue"
 JOB_KEY = "job"
@@ -72,7 +72,7 @@ def unsign_job(token: object) -> QueuedJob:
         # mypy forbids abstract classes as type[T] arguments in case they're instantiated;
         # import_class only uses Job for an issubclass() check, so the ignore is safe.
         job_class = import_class(path, Job, kind=JOB_KIND)  # type: ignore[type-abstract]
-    except ClassPathError as error:
+    except ImportPathError as error:
         raise InvalidPayload(str(error)) from None
     try:
         job = job_class.__new__(job_class)

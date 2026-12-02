@@ -2,7 +2,14 @@ import enum
 
 import pytest
 
-from fiction_kit.support.importing import ClassPathError, class_path, import_class
+from fiction_kit.support.importing import (
+    ImportPathError,
+    class_path,
+    import_class,
+    import_object,
+    parse_path,
+)
+from tests.testapp import jobs
 from tests.testapp.jobs import SendWelcome
 
 
@@ -48,14 +55,32 @@ def test_import_class_round_trips_class_path() -> None:
     ],
 )
 def test_import_class_rejects_bad_paths(path: str) -> None:
-    with pytest.raises(ClassPathError):
+    with pytest.raises(ImportPathError):
         import_class(path, object, kind="Thing")
 
 
 def test_import_class_rejects_classes_of_the_wrong_base() -> None:
-    with pytest.raises(ClassPathError, match="subclass of Enum"):
+    with pytest.raises(ImportPathError, match="subclass of Enum"):
         import_class("tests.testapp.jobs:NotAJob", enum.Enum, kind="Enum")
 
 
-def test_class_path_error_is_a_value_error() -> None:
-    assert issubclass(ClassPathError, ValueError)
+def test_import_path_error_is_a_value_error() -> None:
+    assert issubclass(ImportPathError, ValueError)
+
+
+def test_import_object_returns_any_attribute() -> None:
+    assert import_object("tests.test_support_importing:Outer", kind="Thing") is Outer
+    assert import_object("tests.testapp.jobs:handled", kind="Thing") is jobs.handled
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["Outer", ":Outer", "tests.test_support_importing:", "a:b:c"],
+)
+def test_parse_path_rejects_malformed_paths_without_importing(path: str) -> None:
+    with pytest.raises(ImportPathError, match="module:Qualname"):
+        parse_path(path, kind="Thing")
+
+
+def test_parse_path_splits_module_and_qualname() -> None:
+    assert parse_path("no.such.module:app", kind="Thing") == ("no.such.module", "app")

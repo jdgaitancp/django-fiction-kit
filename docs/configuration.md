@@ -46,6 +46,7 @@ FICTION = {
             },
             "sync": {"driver": "sync"},
         },
+        "celery_app": "proj.celery:app",  # needed by queue:work
     },
 }
 ```
@@ -61,6 +62,8 @@ FICTION = {
 - `retry_after` is how long Redis waits before handing an unacknowledged job to another worker
   (Celery's `visibility_timeout`). Set it above your longest job `timeout` **and** your
   longest `delay()`, or those jobs run twice. It defaults to 3600 seconds.
+- `celery_app` is the `module:attribute` path of your Celery app. Only its shape is checked
+  at startup; `queue:work` imports it.
 - Keep broker URLs, which contain passwords, in environment variables.
 
 ## Validation

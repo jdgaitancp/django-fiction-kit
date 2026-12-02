@@ -14,16 +14,13 @@ from django.db import transaction
 from django.utils import timezone
 
 from fiction_kit.queue import execution
+from fiction_kit.queue.celery_config import hard_time_limit
 from fiction_kit.queue.connections import SendOptions, get_connection
 from fiction_kit.queue.jobs import Job, check_options
 from fiction_kit.queue.payload import JOB_KIND, sign_job
 from fiction_kit.support.importing import class_path
 
 type Delay = int | float | datetime.timedelta | datetime.datetime
-
-# Seconds between a job's soft time limit (an exception inside handle(), so retries and
-# failed() still run) and the hard limit, at which the worker kills the process.
-HARD_TIME_LIMIT_GRACE = 5
 
 
 class PendingDispatch:
@@ -79,7 +76,7 @@ class PendingDispatch:
                 eta=self._eta,
                 label=class_path(type(job), kind=JOB_KIND),
                 soft_time_limit=timeout,
-                time_limit=None if timeout is None else timeout + HARD_TIME_LIMIT_GRACE,
+                time_limit=None if timeout is None else hard_time_limit(timeout),
             ),
         )
         if job.after_commit:

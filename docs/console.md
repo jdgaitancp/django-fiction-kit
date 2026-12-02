@@ -24,8 +24,9 @@ argument error prints its usage and exits with status 2.
 | Command | Description |
 |---|---|
 | `list` | List all fiction commands. |
+| `queue:work` | Start a Celery worker that processes queued jobs. See [Queues](queues.md#running-the-worker). |
 
-The queue, schedule and `make:*` commands arrive with their features.
+The other queue commands, the schedule commands and `make:*` arrive with their features.
 
 ## Writing your own command
 

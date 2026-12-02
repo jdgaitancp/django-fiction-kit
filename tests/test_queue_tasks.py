@@ -4,7 +4,7 @@ from collections.abc import Iterator
 import pytest
 from celery import Celery
 
-from fiction_kit.queue.celery_config import JSON_ONLY
+from fiction_kit.queue.celery_config import DEFAULT_TRIES_SETTING, JSON_ONLY
 from fiction_kit.queue.payload import sign_job
 from fiction_kit.queue.tasks import RUN_JOB_TASK_NAME, run_job
 from fiction_kit.signing import InvalidSignature
@@ -126,3 +126,14 @@ def test_a_job_that_keeps_failing_runs_tries_times_then_fails(eager_app: Celery)
 
     assert attempts() == FlakyJob.tries
     assert [name for name, _ in jobs.failures] == ["failed"]
+
+
+def test_run_job_reads_the_workers_default_tries_from_the_app(eager_app: Celery) -> None:
+    eager_app.conf.update({DEFAULT_TRIES_SETTING: 2})
+    job = FlakyJob(failures=99)
+    job.tries = None
+
+    with pytest.raises(JobFailedError):
+        eager_app.tasks[RUN_JOB_TASK_NAME].apply_async(args=(sign_job(job),)).get()
+
+    assert attempts() == 2

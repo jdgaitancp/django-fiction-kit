@@ -1,8 +1,8 @@
 # Queues
 
 > **In progress for 0.1.0** (Sprints 1–2 in the [build plan](PLAN.md)). Jobs, dispatching
-> (including after-commit), retries, timeouts, connections and the Celery setup exist.
-> `queue:work` and failed jobs are still being built.
+> (including after-commit), retries, timeouts, connections, the Celery setup and `queue:work`
+> exist. Failed jobs, unique jobs, middleware, chains and fakes come in Sprint 2.
 
 ## Setting up Celery
 
@@ -36,6 +36,41 @@ It overrides `CELERY_BROKER_URL` and the serializer settings, so `FICTION["queue
 one place to configure them. Connections are described in
 [Configuration](configuration.md#queue). A job sent to a connection other than the default
 opens its own broker connection for each dispatch.
+
+## Running the worker
+
+Point `FICTION["queue"]["celery_app"]` at your Celery app (see
+[Configuration](configuration.md#queue)), then:
+
+```text
+python manage.py fiction queue:work
+python manage.py fiction queue:work rabbitmq --queue=high,default --concurrency=4
+```
+
+`queue:work` loads your Celery app, applies the connection's broker settings and JSON-only
+content, and runs a Celery worker in the same process. Stop it with `SIGTERM` (or Ctrl-C):
+Celery finishes the jobs in progress, then exits.
+
+| Laravel | Fiction Kit | Default | Celery equivalent |
+|---|---|---|---|
+| `connection` argument | same | the default connection | The connection's broker URL. A `sync` connection needs no worker and is refused. |
+| `--queue=high,default` | same | the connection's queue | `--queues`; earlier queues aren't strictly prioritised as in Laravel. |
+| (none) | `--concurrency=N` | one process per CPU | `--concurrency`. Laravel runs one job at a time per worker. |
+| `--timeout=60` | same, `0` for none | 60 | `--soft-time-limit`, and `--time-limit` 5 s later. A job's own `timeout` takes precedence. |
+| `--tries=1` | same, `0` retries forever | 1 | Used for jobs that don't set `tries`. |
+| `--max-jobs=N` | same | no limit | `--max-tasks-per-child`: a process is **replaced** after N jobs; the worker keeps running. |
+
+Not supported, because Celery manages its workers differently:
+
+| Laravel flag | Instead |
+|---|---|
+| `--once`, `--stop-when-empty` | Not available; Celery workers run until stopped. |
+| `--sleep` | Celery waits for messages from the broker instead of polling. |
+| `--memory` | Use Celery's `--max-memory-per-child` with `celery worker` directly. |
+| `--backoff` | Set `backoff` on the job. |
+| `--rest`, `--force`, `--name` | Not available. |
+
+The worker logs at `INFO`. Django's `--verbosity` doesn't change it.
 
 ## Writing a job
 
@@ -73,9 +108,9 @@ in `__init__`.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `tries` | `None` | Total attempts, counting the first. `0` retries forever. `None` uses the worker's default (1). |
+| `tries` | `None` | Total attempts, counting the first. `0` retries forever. `None` uses the worker's `--tries` (default 1). |
 | `backoff` | `0` | Seconds before a retry, or a list with one value per retry (the last one repeats). |
-| `timeout` | `None` | Seconds one attempt may run. `None` leaves it to the worker's limits. |
+| `timeout` | `None` | Seconds one attempt may run. `None` uses the worker's `--timeout` (default 60). |
 | `max_exceptions` | `None` | Attempts that may end in an unhandled exception before the job fails. |
 | `queue` | `None` | Queue name. `None` uses the connection's default queue. |
 | `connection` | `None` | Connection name from `FICTION["queue"]["connections"]`. `None` uses the default. |
@@ -183,7 +218,7 @@ When `handle()` raises, the worker decides whether to try again:
 How many attempts a job gets:
 
 - `tries`: total attempts, counting the first. `tries = 0` retries forever. `None` uses the
-  worker's default, which is 1 (no retries).
+  worker's `--tries`, which defaults to 1 (no retries).
 - `max_exceptions`: a second cap. The lower of the two wins.
 - `retry_until()`: a deadline. When it returns a datetime, **`tries` is ignored**, as in
   Laravel: the job is retried until the deadline (still capped by `max_exceptions`). A retry
@@ -222,6 +257,6 @@ job's original exception is the one reported.
 
 ## Coming next
 
-`queue:work`, failed jobs with `queue:failed` / `queue:retry`, unique jobs, job middleware,
+Failed jobs with `queue:failed` / `queue:retry`, unique jobs, job middleware,
 `Bus.chain()` and `Queue.fake()`. See [Coming from Laravel](coming-from-laravel.md) for the
 planned API shape.

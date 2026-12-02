@@ -1,7 +1,8 @@
-"""Refer to classes by an importable ``module:Qualname`` path, and load them back.
+"""Refer to classes and objects by an importable ``module:Qualname`` path, and load them.
 
-Payloads name classes this way (enums, jobs). Loading a path imports its module, so only
-load paths from payloads whose signature has been verified.
+Payloads name classes this way (enums, jobs); settings name objects this way (the project's
+Celery app). Loading a path imports its module, so only load paths from settings or from
+payloads whose signature has been verified.
 """
 
 import importlib
@@ -9,8 +10,8 @@ import importlib
 PATH_SEPARATOR = ":"
 
 
-class ClassPathError(ValueError):
-    """A class path is malformed, can't be imported, or names the wrong kind of class."""
+class ImportPathError(ValueError):
+    """A path is malformed, can't be imported, or names the wrong kind of object."""
 
 
 def class_path(cls: type, *, kind: str) -> str:
@@ -21,18 +22,30 @@ def class_path(cls: type, *, kind: str) -> str:
     return f"{cls.__module__}{PATH_SEPARATOR}{cls.__qualname__}"
 
 
-def import_class[T](path: str, base: type[T], *, kind: str) -> type[T]:
-    """Import the class ``path`` names and check it subclasses ``base``. Raises
-    ``ClassPathError`` otherwise. ``kind`` names the class in messages."""
+def parse_path(path: str, *, kind: str) -> tuple[str, str]:
+    """Split ``module:Qualname`` without importing anything. Raises ``ImportPathError``."""
     module_name, separator, qualname = path.partition(PATH_SEPARATOR)
     if not separator or not module_name or not qualname or PATH_SEPARATOR in qualname:
-        raise ClassPathError(f"{kind} path {path!r} must look like 'module:Qualname'.")
+        raise ImportPathError(f"{kind} path {path!r} must look like 'module:Qualname'.")
+    return module_name, qualname
+
+
+def import_object(path: str, *, kind: str) -> object:
+    """Import and return the object ``path`` names. Raises ``ImportPathError``."""
+    module_name, qualname = parse_path(path, kind=kind)
     try:
         target: object = importlib.import_module(module_name)
         for attribute in qualname.split("."):
             target = getattr(target, attribute)
     except (ImportError, AttributeError):
-        raise ClassPathError(f"{kind} {path} can't be imported.") from None
+        raise ImportPathError(f"{kind} {path} can't be imported.") from None
+    return target
+
+
+def import_class[T](path: str, base: type[T], *, kind: str) -> type[T]:
+    """Import the class ``path`` names and check it subclasses ``base``. Raises
+    ``ImportPathError`` otherwise. ``kind`` names the class in messages."""
+    target = import_object(path, kind=kind)
     if not (isinstance(target, type) and issubclass(target, base)):
-        raise ClassPathError(f"{kind} path {path} doesn't point to a subclass of {base.__name__}.")
+        raise ImportPathError(f"{kind} path {path} doesn't point to a subclass of {base.__name__}.")
     return target

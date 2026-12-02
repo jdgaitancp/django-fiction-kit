@@ -243,3 +243,35 @@ def test_errors_never_include_configured_values(queue: Any) -> None:
         queue_config(queue)
 
     assert "topsecret" not in str(error.value)
+
+
+def test_celery_app_defaults_to_none() -> None:
+    assert get_config().queue.celery_app is None
+    assert (
+        queue_config({"default": "s", "connections": {"s": {"driver": "sync"}}}).celery_app is None
+    )
+
+
+def test_celery_app_path_is_kept_without_importing_it() -> None:
+    config = queue_config(
+        {
+            "default": "s",
+            "celery_app": "no.such.module:app",
+            "connections": {"s": {"driver": "sync"}},
+        }
+    )
+
+    assert config.celery_app == "no.such.module:app"
+
+
+@pytest.mark.parametrize("celery_app", ["proj.celery", "topsecret:", 5, ""])
+def test_a_malformed_celery_app_path_is_rejected(celery_app: object) -> None:
+    with pytest.raises(
+        ImproperlyConfigured,
+        match=r"FICTION\['queue'\]\['celery_app'\] must be a 'module:attribute' path",
+    ) as error:
+        queue_config(
+            {"default": "s", "celery_app": celery_app, "connections": {"s": {"driver": "sync"}}}
+        )
+
+    assert "topsecret" not in str(error.value)
