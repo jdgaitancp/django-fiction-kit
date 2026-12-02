@@ -8,13 +8,16 @@ from django.utils import timezone
 
 from fiction_kit.queue import execution
 from fiction_kit.queue.execution import JobDeadlinePassed, RetryRequested
+from fiction_kit.queue.failed import Origin
 from fiction_kit.queue.payload import sign_job
 from tests.testapp import jobs
 from tests.testapp.jobs import FlakyJob, JobFailedError, RecordJob, TimesOutJob
 
-pytestmark = pytest.mark.usefixtures("job_log")
+# Jobs that fail for good are recorded in fiction_failed_jobs.
+pytestmark = [pytest.mark.usefixtures("job_log"), pytest.mark.django_db]
 
 FAR_FUTURE = datetime.timedelta(hours=1)
+ORIGIN = Origin(connection="redis", queue="default")
 
 
 def flaky(**options: object) -> FlakyJob:
@@ -26,7 +29,9 @@ def flaky(**options: object) -> FlakyJob:
 
 
 def run_attempt(job: FlakyJob, attempt: int, deadline: datetime.datetime | None = None) -> None:
-    execution.run(sign_job(job, retry_until=deadline), attempt=attempt, allow_retry=True)
+    execution.run(
+        sign_job(job, retry_until=deadline), origin=ORIGIN, attempt=attempt, allow_retry=True
+    )
 
 
 def failed_with() -> list[type[BaseException]]:
@@ -117,20 +122,20 @@ def test_a_passed_deadline_fails_the_job_without_running_it() -> None:
 
 def test_a_soft_timeout_is_a_failure_like_any_other() -> None:
     with pytest.raises(RetryRequested) as retry:
-        execution.run(sign_job(TimesOutJob()), attempt=1, allow_retry=True)
+        execution.run(sign_job(TimesOutJob()), origin=ORIGIN, attempt=1, allow_retry=True)
 
     assert isinstance(retry.value.__cause__, SoftTimeLimitExceeded)
 
 
 def test_without_allow_retry_a_failure_is_final() -> None:
     with pytest.raises(JobFailedError):
-        execution.run(sign_job(flaky(tries=5)))
+        execution.run(sign_job(flaky(tries=5)), origin=ORIGIN)
 
     assert failed_with() == [JobFailedError]
 
 
 def test_a_successful_job_neither_retries_nor_fails() -> None:
-    execution.run(sign_job(RecordJob("ok")), attempt=1, allow_retry=True)
+    execution.run(sign_job(RecordJob("ok")), origin=ORIGIN, attempt=1, allow_retry=True)
 
     assert jobs.handled == [("record", "ok")]
     assert jobs.failures == []
@@ -142,9 +147,11 @@ def test_jobs_without_tries_use_the_workers_default(attempt: int, retried: bool)
     expected = RetryRequested if retried else JobFailedError
 
     with pytest.raises(expected):
-        execution.run(token, attempt=attempt, allow_retry=True, default_tries=3)
+        execution.run(token, origin=ORIGIN, attempt=attempt, allow_retry=True, default_tries=3)
 
 
 def test_a_jobs_own_tries_beat_the_workers_default() -> None:
     with pytest.raises(JobFailedError):
-        execution.run(sign_job(flaky(tries=1)), attempt=1, allow_retry=True, default_tries=5)
+        execution.run(
+            sign_job(flaky(tries=1)), origin=ORIGIN, attempt=1, allow_retry=True, default_tries=5
+        )

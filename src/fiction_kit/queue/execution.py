@@ -1,7 +1,8 @@
 """Run a job from its signed token, and decide whether a failed attempt is retried.
 
 This is what a worker does (through ``run_job``) and what the sync connection does. It knows
-nothing about Celery: a retry is requested by raising ``RetryRequested``.
+nothing about Celery: a retry is requested by raising ``RetryRequested``. A job that fails for
+good is recorded in ``fiction_failed_jobs`` before its ``failed()`` hook runs.
 """
 
 import datetime
@@ -10,6 +11,7 @@ from collections.abc import Sequence
 
 from django.utils import timezone
 
+from fiction_kit.queue.failed import Origin, record_failure
 from fiction_kit.queue.jobs import Job
 from fiction_kit.queue.payload import JOB_KIND, unsign_job
 from fiction_kit.support.importing import class_path
@@ -37,6 +39,7 @@ class JobDeadlinePassed(Exception):
 def run(
     token: object,
     *,
+    origin: Origin,
     attempt: int = 1,
     allow_retry: bool = False,
     default_tries: int = DEFAULT_TRIES,
@@ -44,17 +47,23 @@ def run(
     """Verify ``token``, rebuild its job and call ``handle()``.
 
     ``attempt`` counts from 1. With ``allow_retry``, a failure that has attempts (and time)
-    left raises ``RetryRequested``; otherwise the job's ``failed()`` hook runs and the error
-    is re-raised. A job whose deadline has passed fails without running. ``default_tries``
-    applies to jobs that don't set ``tries`` (``queue:work --tries``).
+    left raises ``RetryRequested``; otherwise the failure is recorded with ``origin``, the
+    job's ``failed()`` hook runs and the error is re-raised. A job whose deadline has passed
+    fails without running. A token that can't be verified or rebuilt is recorded as received
+    and re-raised, running nothing. ``default_tries`` applies to jobs that don't set
+    ``tries`` (``queue:work --tries``).
     """
-    queued = unsign_job(token)
+    try:
+        queued = unsign_job(token)
+    except Exception as exc:
+        record_failure(origin, token, exc)
+        raise
     job, deadline = queued.job, queued.retry_until
     if deadline is not None and timezone.now() >= deadline:
         passed = JobDeadlinePassed(
             f"{class_path(type(job), kind=JOB_KIND)} passed its retry_until() deadline."
         )
-        _call_failed_hook(job, passed)
+        _fail(job, token, origin, passed)
         raise passed
     try:
         job.handle()
@@ -62,7 +71,7 @@ def run(
         countdown = _retry_countdown(job, attempt, deadline, default_tries) if allow_retry else None
         if countdown is not None:
             raise RetryRequested(countdown, exc) from exc
-        _call_failed_hook(job, exc)
+        _fail(job, token, origin, exc)
         raise
 
 
@@ -99,7 +108,9 @@ def _backoff(backoff: int | Sequence[int], attempt: int) -> int:
     return backoff[min(attempt, len(backoff)) - 1]
 
 
-def _call_failed_hook(job: Job, exc: Exception) -> None:
+def _fail(job: Job, token: object, origin: Origin, exc: Exception) -> None:
+    """Record the failure, then call the job's ``failed()`` hook, like Laravel's worker."""
+    record_failure(origin, token, exc)
     try:
         job.failed(exc)
     except Exception as hook_error:

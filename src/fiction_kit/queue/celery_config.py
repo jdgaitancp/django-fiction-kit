@@ -27,6 +27,8 @@ HARD_TIME_LIMIT_GRACE = 5
 
 # App setting holding `queue:work --tries`: the attempts for jobs that don't set `tries`.
 DEFAULT_TRIES_SETTING = "fiction_default_tries"
+# App setting holding the name of the connection the app points at, recorded with failures.
+CONNECTION_SETTING = "fiction_connection"
 
 
 def hard_time_limit(soft_time_limit: int) -> int:
@@ -49,7 +51,8 @@ def configure_celery(app: Celery) -> None:
 
 
 def apply_connection(app: Celery, connection: ConnectionConfig) -> None:
-    """Point ``app`` at a broker connection's URL, queue and transport options."""
+    """Point ``app`` at a broker connection's URL, queue and transport options, and remember
+    the connection's name."""
     if connection.url is None:
         raise ValueError(f"Connection {connection.name!r} uses the sync driver: it has no broker.")
     app.conf.update(
@@ -59,4 +62,5 @@ def apply_connection(app: Celery, connection: ConnectionConfig) -> None:
             **app.conf.broker_transport_options,
             **connection.transport_options(),
         },
+        **{CONNECTION_SETTING: connection.name},
     )

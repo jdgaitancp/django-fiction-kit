@@ -7,9 +7,11 @@ rejected without importing or running anything.
 
 from celery import Task, shared_task
 
+from fiction_kit import conf
 from fiction_kit.queue import execution
-from fiction_kit.queue.celery_config import DEFAULT_TRIES_SETTING
+from fiction_kit.queue.celery_config import CONNECTION_SETTING, DEFAULT_TRIES_SETTING
 from fiction_kit.queue.execution import DEFAULT_TRIES, RetryRequested
+from fiction_kit.queue.failed import Origin
 
 RUN_JOB_TASK_NAME = "fiction_kit.run_job"
 
@@ -32,6 +34,7 @@ def run_job(self: Task[[str], None], token: str) -> None:
     try:
         execution.run(
             token,
+            origin=_origin(self),
             attempt=self.request.retries + 1,
             allow_retry=True,
             # Set by `queue:work --tries`; absent when the worker was started another way.
@@ -40,3 +43,13 @@ def run_job(self: Task[[str], None], token: str) -> None:
     except RetryRequested as retry:
         # Celery re-sends the same message (queue, label and time limits included).
         raise self.retry(exc=retry.error, countdown=retry.countdown) from retry.error
+
+
+def _origin(task: Task[[str], None]) -> Origin:
+    """Where this message came from. The queue is the one it was delivered on; the connection
+    is the one ``configure_celery()`` or ``queue:work`` pointed the app at. Plain lookups only,
+    so working this out can never stop a job from running."""
+    connection = task.app.conf.get(CONNECTION_SETTING) or conf.get_config().queue.default
+    delivery_info = task.request.delivery_info or {}
+    queue = delivery_info.get("routing_key") or task.app.conf.task_default_queue
+    return Origin(connection=connection, queue=queue)

@@ -15,8 +15,12 @@ from fiction_kit.support.config import expect_dict, reject_unknown_keys, unknown
 from fiction_kit.support.importing import ImportPathError, parse_path
 
 type Driver = Literal["redis", "rabbitmq", "sync"]
+# Laravel's failed-job drivers, minus the ones a single Postgres table makes redundant.
+type FailedDriver = Literal["database", "null"]
 
 DRIVERS: tuple[Driver, ...] = ("redis", "rabbitmq", "sync")
+FAILED_DRIVERS: tuple[FailedDriver, ...] = ("database", "null")
+FAILED_KEYS = ("driver",)
 SYNC_CONNECTION = "sync"
 DEFAULT_QUEUE = "default"
 # Celery's own default visibility_timeout. Laravel's 90 s is too low with late acks:
@@ -32,7 +36,7 @@ CONNECTION_KEYS: Mapping[Driver, tuple[str, ...]] = {
     "rabbitmq": ("driver", "url", "queue"),
     "sync": ("driver",),
 }
-QUEUE_KEYS = ("default", "connections", "celery_app")
+QUEUE_KEYS = ("default", "connections", "celery_app", "failed")
 WHERE = "FICTION['queue']"
 
 
@@ -55,11 +59,19 @@ class ConnectionConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class FailedConfig:
+    driver: FailedDriver = "database"
+    """``database`` records jobs that failed for good in ``fiction_failed_jobs``; ``null``
+    records nothing."""
+
+
+@dataclass(frozen=True, slots=True)
 class QueueConfig:
     default: str
     connections: Mapping[str, ConnectionConfig]
     celery_app: str | None = None
     """``module:attribute`` path of the project's Celery app, for ``queue:work``."""
+    failed: FailedConfig = FailedConfig()
 
     def connection(self, name: str | None = None) -> ConnectionConfig:
         """Return the named connection, or the default one. Raises ``ValueError`` for an
@@ -120,6 +132,7 @@ def parse_queue_config(value: object) -> QueueConfig:
         default=default,
         connections=MappingProxyType(connections),
         celery_app=_celery_app(section),
+        failed=_failed(section),
     )
 
 
@@ -138,12 +151,23 @@ def _celery_app(section: dict[object, object]) -> str | None:
     return path
 
 
+def _failed(section: dict[object, object]) -> FailedConfig:
+    if "failed" not in section:
+        return FailedConfig()
+    where = f"{WHERE}['failed']"
+    raw = expect_dict(section["failed"], where)
+    reject_unknown_keys(raw, FAILED_KEYS, where)
+    if "driver" not in raw:
+        raise ImproperlyConfigured(f"{where} needs a 'driver'.")
+    return FailedConfig(_choice(raw["driver"], FAILED_DRIVERS, f"{where}['driver']"))
+
+
 def _parse_connection(name: str, value: object, parent: str) -> ConnectionConfig:
     where = f"{parent}[{name!r}]"
     raw = expect_dict(value, where)
     if "driver" not in raw:
         raise ImproperlyConfigured(f"{where} needs a 'driver'.")
-    driver = _driver(raw["driver"], where)
+    driver = _choice(raw["driver"], DRIVERS, f"{where}['driver']")
     reject_unknown_keys(raw, CONNECTION_KEYS[driver], where)
     if driver == "sync":
         return ConnectionConfig(name, driver, url=None, queue=DEFAULT_QUEUE, retry_after=None)
@@ -156,11 +180,12 @@ def _parse_connection(name: str, value: object, parent: str) -> ConnectionConfig
     )
 
 
-def _driver(value: object, where: str) -> Driver:
-    for driver in DRIVERS:
-        if value == driver:
-            return driver
-    raise ImproperlyConfigured(f"{where}['driver'] must be one of: {', '.join(DRIVERS)}.")
+def _choice[T: str](value: object, choices: tuple[T, ...], where: str) -> T:
+    """Return the choice equal to ``value``; the error lists choices, never ``value``."""
+    for choice in choices:
+        if value == choice:
+            return choice
+    raise ImproperlyConfigured(f"{where} must be one of: {', '.join(choices)}.")
 
 
 def _url(raw: dict[object, object], driver: Driver, where: str) -> str:

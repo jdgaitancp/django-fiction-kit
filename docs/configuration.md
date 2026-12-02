@@ -47,6 +47,7 @@ FICTION = {
             "sync": {"driver": "sync"},
         },
         "celery_app": "proj.celery:app",  # needed by queue:work
+        "failed": {"driver": "database"},  # optional; "null" records nothing
     },
 }
 ```
@@ -64,6 +65,9 @@ FICTION = {
   longest `delay()`, or those jobs run twice. It defaults to 3600 seconds.
 - `celery_app` is the `module:attribute` path of your Celery app. Only its shape is checked
   at startup; `queue:work` imports it.
+- `failed` chooses where jobs that fail for good are recorded: `database` (the default, the
+  `fiction_failed_jobs` table) or `null` (not recorded). See
+  [Failed jobs](queues.md#failed-jobs).
 - Keep broker URLs, which contain passwords, in environment variables.
 
 ## Validation

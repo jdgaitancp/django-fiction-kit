@@ -2,7 +2,8 @@
 
 > **In progress for 0.1.0** (Sprints 1–2 in the [build plan](PLAN.md)). Jobs, dispatching
 > (including after-commit), retries, timeouts, connections, the Celery setup and `queue:work`
-> exist. Failed jobs, unique jobs, middleware, chains and fakes come in Sprint 2.
+> and the failed-jobs table exist. The failed-job commands, unique jobs, middleware, chains
+> and fakes come later in Sprint 2.
 
 ## Setting up Celery
 
@@ -229,7 +230,8 @@ When `handle()` raises, the worker decides whether to try again:
 1. If the job has attempts left, it is retried after its `backoff`. With
    `backoff = [1, 5, 10]`, the second attempt waits 1 s, the third 5 s, and every later one
    10 s.
-2. Otherwise the job has **failed**: the worker calls `failed(exc)`, then re-raises `exc`.
+2. Otherwise the job has **failed**: the worker records it in the
+   [failed-jobs table](#failed-jobs), calls `failed(exc)`, then re-raises `exc`.
 
 How many attempts a job gets:
 
@@ -263,16 +265,59 @@ Time limits need Celery's prefork pool (the default) on Unix. The sync connectio
 
 ### Sync jobs aren't retried
 
-The sync connection and `dispatch_sync()` run a job once: on an exception, `failed()` runs and
-the exception reaches your code, as with Laravel's sync driver.
+The sync connection and `dispatch_sync()` run a job once: on an exception, the job is
+recorded as failed, `failed()` runs and the exception reaches your code, as with Laravel's
+sync driver.
 
 ### When `failed()` raises
 
 If `failed()` itself raises, that error is logged on the `fiction_kit.queue` logger, and the
 job's original exception is the one reported.
 
+## Failed jobs
+
+A job that fails for good is stored in the `fiction_failed_jobs` table, like Laravel's
+`failed_jobs`. Run `python manage.py migrate` to create it. The row is written **before**
+`failed()` runs.
+
+| Column | Holds |
+|---|---|
+| `id` | A UUID |
+| `connection`, `queue` | Where the job ran from, so a retry can send it back there |
+| `payload` | The signed message exactly as received |
+| `exception` | The exception's class, message and traceback |
+| `failed_at` | When it failed |
+
+What gets recorded:
+
+- **Worker jobs** that run out of attempts or pass their `retry_until()` deadline. The queue
+  is the one the message was delivered on. The connection is the one `configure_celery()` or
+  `queue:work` pointed the app at.
+- **Sync jobs**, on the sync connection or through `dispatch_sync()`. `dispatch_sync()`
+  records the connection and queue the job would have been sent to. Caveat: a sync job that
+  runs inside `transaction.atomic()` (`dispatch_sync()`, or `before_commit()`) writes its row
+  in that transaction. When the error rolls the transaction back, the row goes too. With
+  `after_commit` (the default) the job runs after the commit, so its row is kept.
+- **Messages that can't be run**: a forged or tampered token, or a payload naming a job
+  that no longer exists. The message is stored as received (as JSON text if it isn't a
+  string) and nothing in it is run. Retrying such a row can't work, so `queue:retry` will
+  refuse it. Anyone who can write to your broker can add such rows, so keep the broker private
+  and prune the table (`queue:prune-failed`, coming in Sprint 2).
+
+Not recorded: attempts that will be retried, and jobs the worker kills at their hard time
+limit (see [Timeouts](#timeouts)). With late acks, the broker redelivers those.
+
+If the row can't be written (for example, migrations haven't run), the error is logged on
+the `fiction_kit.queue` logger and the job fails as usual.
+
+To record nothing, set `FICTION["queue"]["failed"] = {"driver": "null"}`.
+
+> **Personal data:** `payload` holds the job's attributes, which can include personal data,
+> readable as JSON. Treat the table like the rest of your user data. Fiction Kit never logs
+> or prints payloads, and `str(failed_job)` shows only the id, connection and queue.
+
 ## Coming next
 
-Failed jobs with `queue:failed` / `queue:retry`, unique jobs, job middleware,
+The `queue:failed` / `queue:retry` commands, unique jobs, job middleware,
 `Bus.chain()` and `Queue.fake()`. See [Coming from Laravel](coming-from-laravel.md) for the
 planned API shape.

@@ -13,9 +13,11 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from fiction_kit import conf
 from fiction_kit.queue import execution
 from fiction_kit.queue.celery_config import hard_time_limit
 from fiction_kit.queue.connections import SendOptions, get_connection
+from fiction_kit.queue.failed import Origin
 from fiction_kit.queue.jobs import Job, check_options
 from fiction_kit.queue.payload import JOB_KIND, sign_job
 from fiction_kit.support.importing import class_path
@@ -88,8 +90,12 @@ class PendingDispatch:
 
     def dispatch_sync(self) -> None:
         """Run the job now, in this process, whatever its connection. It goes through the
-        same payload round trip as on a worker, so it behaves the same when queued."""
-        execution.run(_checked_token(self.job))
+        same payload round trip as on a worker, so it behaves the same when queued. A failure
+        is recorded against the connection and queue the job would have been sent to."""
+        job = self.job
+        token = _checked_token(job)
+        config = conf.get_config().queue.connection(job.connection)
+        execution.run(token, origin=Origin.for_connection(config, job.queue))
 
     def dispatch_if(self, condition: bool) -> None:
         if condition:

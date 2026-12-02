@@ -160,7 +160,10 @@ A digest-pinned Redis service joins CI in Sprint 1. RabbitMQ follows in S2-07.
 ### Sprint 2: Queues, reliability and testing
 Goal: Laravel's failure handling, uniqueness, chains and fakes. Release **0.1.0**.
 
-- [ ] **S2-01** `fiction_failed_jobs` model and migration: UUID, connection, queue, payload, exception, failed_at. Rows are written when retries are exhausted, then `Job.failed()` is called.
+- [x] **S2-01** `fiction_failed_jobs` model and migration: UUID, connection, queue, payload, exception, failed_at. Rows are written when retries are exhausted, then `Job.failed()` is called.
+  - `payload` is the signed token as received, so `queue:retry` can resend it. It may hold personal data: never logged or printed. `exception` is class, message and traceback.
+  - Recorded: worker jobs out of attempts or past their deadline, sync jobs (including `dispatch_sync()`), and forged or unrunnable messages (stored as received, not retryable). The row is written in a savepoint. A write error is logged and doesn't hide the job's error.
+  - The connection comes from the app (`configure_celery()` / `queue:work`), the queue from the delivery info. `FICTION["queue"]["failed"]["driver"]` is `database` (default) or `null`.
 - [ ] **S2-02** `queue:failed`, `queue:retry <id|all>`, `queue:forget <id>`, `queue:flush`, `queue:prune-failed --hours`.
 - [ ] **S2-03** Job middleware pipeline, with `WithoutOverlapping` and `RateLimited` (backed by cache locks and counters).
 - [ ] **S2-04** `ShouldBeUnique` / `ShouldBeUniqueUntilProcessing` with `unique_id()` and `unique_for`.

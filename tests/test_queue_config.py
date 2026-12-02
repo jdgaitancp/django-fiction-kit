@@ -5,7 +5,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.test import override_settings
 
 from fiction_kit.conf import get_config
-from fiction_kit.queue.config import ConnectionConfig, QueueConfig
+from fiction_kit.queue.config import ConnectionConfig, FailedConfig, FailedDriver, QueueConfig
 
 REDIS_URL = "redis://:topsecret@localhost:6379/0"
 AMQP_URL = "amqp://guest:topsecret@localhost:5672//"
@@ -222,6 +222,34 @@ def test_the_parsed_config_is_read_only() -> None:
             r"\['queue'\] must be a non-empty str",
             id="queue-not-str",
         ),
+        pytest.param(
+            {"default": "s", "connections": {"s": {"driver": "sync"}}, "failed": "database"},
+            r"FICTION\['queue'\]\['failed'\] must be a dict",
+            id="failed-not-dict",
+        ),
+        pytest.param(
+            {"default": "s", "connections": {"s": {"driver": "sync"}}, "failed": {}},
+            r"FICTION\['queue'\]\['failed'\] needs a 'driver'",
+            id="failed-without-driver",
+        ),
+        pytest.param(
+            {
+                "default": "s",
+                "connections": {"s": {"driver": "sync"}},
+                "failed": {"driver": "file"},
+            },
+            r"FICTION\['queue'\]\['failed'\]\['driver'\] must be one of: database, null",
+            id="failed-unknown-driver",
+        ),
+        pytest.param(
+            {
+                "default": "s",
+                "connections": {"s": {"driver": "sync"}},
+                "failed": {"driver": "database", "table": "x"},
+            },
+            r"Unknown key 'table' in FICTION\['queue'\]\['failed'\]",
+            id="failed-unknown-key",
+        ),
     ],
 )
 def test_invalid_queue_config_is_rejected(queue: Any, message: str) -> None:
@@ -275,3 +303,19 @@ def test_a_malformed_celery_app_path_is_rejected(celery_app: object) -> None:
         )
 
     assert "topsecret" not in str(error.value)
+
+
+def test_failed_jobs_are_recorded_in_the_database_by_default() -> None:
+    sync_only = {"default": "s", "connections": {"s": {"driver": "sync"}}}
+
+    assert get_config().queue.failed == FailedConfig(driver="database")
+    assert queue_config(sync_only).failed == FailedConfig(driver="database")
+
+
+@pytest.mark.parametrize("driver", ["database", "null"])
+def test_the_failed_jobs_driver_can_be_chosen(driver: FailedDriver) -> None:
+    config = queue_config(
+        {"default": "s", "connections": {"s": {"driver": "sync"}}, "failed": {"driver": driver}}
+    )
+
+    assert config.failed == FailedConfig(driver=driver)

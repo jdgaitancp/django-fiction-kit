@@ -13,9 +13,10 @@ from kombu import Queue
 
 from fiction_kit.queue import configure_celery
 from fiction_kit.queue.connections import get_connection
+from fiction_kit.queue.models import FailedJob
 from fiction_kit.queue.payload import sign_job
 from tests.testapp import jobs
-from tests.testapp.jobs import ATTEMPT, FlakyJob, RecordJob, attempts
+from tests.testapp.jobs import ATTEMPT, FailingJob, FlakyJob, RecordJob, attempts
 
 REDIS_URL = os.environ.get("REDIS_URL", "")
 WAIT_SECONDS = 15.0
@@ -108,3 +109,15 @@ def test_a_job_out_of_tries_calls_failed(worker_app: Celery) -> None:
 
     wait_until(lambda: len(jobs.failures) == 1)
     assert attempts() == FlakyJob.tries
+
+
+def test_a_job_that_fails_for_good_is_recorded_with_its_queue(worker_app: Celery) -> None:
+    token = sign_job(FailingJob())
+
+    get_connection(app=worker_app).send(token)
+
+    # failed() runs after the row is written, so the row exists once it has run.
+    wait_until(lambda: len(jobs.failures) == 1)
+    row = FailedJob.objects.get()
+    assert (row.connection, row.queue, row.payload) == ("redis", QUEUE_NAME, token)
+    assert "JobFailedError: handle broke" in row.exception

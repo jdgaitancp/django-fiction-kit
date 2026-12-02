@@ -6,6 +6,7 @@ import time
 from celery.exceptions import SoftTimeLimitExceeded
 
 from fiction_kit.queue import Job
+from fiction_kit.queue.models import FailedJob
 from tests.testapp.models import Author
 
 # What the jobs below did, so tests can assert on it. Tests clear these lists first.
@@ -118,3 +119,13 @@ class WriteFileJob(Job):
     def handle(self) -> None:
         with open(self.path, "a", encoding="utf-8") as file:
             file.write(f"{self.line}\n")
+
+
+class CountsFailedRows(Job):
+    """Fails, and records in failed() how many failed-job rows exist by then."""
+
+    def handle(self) -> None:
+        raise JobFailedError("handle broke")
+
+    def failed(self, exc: BaseException) -> None:
+        handled.append(("failed_rows", FailedJob.objects.count()))

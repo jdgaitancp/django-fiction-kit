@@ -13,6 +13,7 @@ from kombu import Connection as KombuConnection
 from fiction_kit import conf
 from fiction_kit.queue import execution
 from fiction_kit.queue.config import ConnectionConfig
+from fiction_kit.queue.failed import Origin
 from fiction_kit.queue.tasks import RUN_JOB_TASK_NAME
 
 
@@ -35,7 +36,7 @@ class SyncConnection:
     def send(self, token: str, options: SendOptions = SendOptions()) -> None:  # noqa: B008  # frozen, so a shared default is safe
         """Run the job now, ignoring delays and time limits, like Laravel's sync driver. The
         job's exceptions reach the caller, and it isn't retried."""
-        execution.run(token)
+        execution.run(token, origin=Origin.for_connection(self.config, options.queue))
 
 
 @dataclass(frozen=True, slots=True)

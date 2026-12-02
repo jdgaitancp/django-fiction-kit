@@ -5,7 +5,12 @@ from celery import Celery
 from django.test import override_settings
 
 from fiction_kit.queue import configure_celery
-from fiction_kit.queue.celery_config import HARD_TIME_LIMIT_GRACE, apply_connection, hard_time_limit
+from fiction_kit.queue.celery_config import (
+    CONNECTION_SETTING,
+    HARD_TIME_LIMIT_GRACE,
+    apply_connection,
+    hard_time_limit,
+)
 from fiction_kit.queue.config import ConnectionConfig
 
 REDIS_URL = "redis://localhost:6379/3"
@@ -86,6 +91,8 @@ def test_apply_connection_points_the_app_at_a_broker_connection(app: Celery) -> 
     assert app.conf.broker_url == REDIS_URL
     assert app.conf.task_default_queue == "high"
     assert app.conf.broker_transport_options == {"visibility_timeout": 120}
+    # Recorded with the app's failed jobs.
+    assert app.conf[CONNECTION_SETTING] == "r"
 
 
 def test_apply_connection_rejects_the_sync_driver(app: Celery) -> None:

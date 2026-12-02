@@ -45,6 +45,7 @@ def test_the_default_sync_connection_runs_jobs_immediately() -> None:
     assert jobs.handled == [("record", "now")]
 
 
+@pytest.mark.django_db  # the failure is recorded in fiction_failed_jobs
 def test_sync_jobs_fail_like_worker_jobs() -> None:
     with pytest.raises(JobFailedError):
         get_connection().send(sign_job(FailingJob()))

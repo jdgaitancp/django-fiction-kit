@@ -21,7 +21,8 @@ from tests.testapp.models import Author
 
 FORGED_TOKEN = '{"job": "tests.testapp.jobs:FailingJob", "data": {}}:forged'
 
-pytestmark = pytest.mark.usefixtures("job_log")
+# Jobs that fail for good are recorded in fiction_failed_jobs.
+pytestmark = [pytest.mark.usefixtures("job_log"), pytest.mark.django_db]
 
 
 @pytest.fixture
