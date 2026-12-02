@@ -13,7 +13,9 @@ from tests.conftest import RECORDING_BROKER_URL, RecordingApp
 from tests.testapp import jobs
 from tests.testapp.jobs import FailingJob, JobFailedError, RecordJob, ReportJob
 
-pytestmark = pytest.mark.usefixtures("job_log")
+# No wrapping test transaction: these jobs dispatch outside a transaction, so after_commit
+# sends them at once (test_queue_after_commit.py covers transactions).
+pytestmark = [pytest.mark.usefixtures("job_log"), pytest.mark.django_db(transaction=True)]
 
 RECORD_JOB_PATH = "tests.testapp.jobs:RecordJob"
 BROKER_QUEUE = {

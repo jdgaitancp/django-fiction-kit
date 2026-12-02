@@ -5,10 +5,12 @@ Laravel sends a job when its ``PendingDispatch`` is destroyed, so options may fo
 """
 
 import datetime
+import functools
 import math
 from typing import Self
 
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 
 from fiction_kit.queue import execution
@@ -53,17 +55,30 @@ class PendingDispatch:
         return self
 
     def dispatch(self) -> None:
-        """Send the job to its connection (or the default one)."""
+        """Send the job to its connection (or the default one).
+
+        With ``after_commit`` (the default), the job is sent once the current transaction on
+        the ``default`` database commits, and never if it rolls back. Outside a transaction it
+        is sent immediately. Options, payload and connection are checked now either way, and
+        the job is captured as it is now.
+        """
         job = self.job
         check_options(job)
         connection = get_connection(job.connection)
-        connection.send(
+        send = functools.partial(
+            connection.send,
             sign_job(job),
             queue=job.queue,
             countdown=self._countdown,
             eta=self._eta,
             label=class_path(type(job), kind=JOB_KIND),
         )
+        if job.after_commit:
+            # Not robust: a send that fails after the commit raises, like Laravel, instead of
+            # only being logged while the job is lost.
+            transaction.on_commit(send)
+        else:
+            send()
 
     def dispatch_sync(self) -> None:
         """Run the job now, in this process, whatever its connection. It goes through the

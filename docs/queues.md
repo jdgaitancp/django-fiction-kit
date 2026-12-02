@@ -1,8 +1,8 @@
 # Queues
 
-> **In progress for 0.1.0** (Sprints 1–2 in the [build plan](PLAN.md)). Jobs, dispatching,
-> connections and the Celery setup exist. `after_commit`, retries, `queue:work` and failed
-> jobs are still being built.
+> **In progress for 0.1.0** (Sprints 1–2 in the [build plan](PLAN.md)). Jobs, dispatching
+> (including after-commit), connections and the Celery setup exist. Retries, `queue:work` and
+> failed jobs are still being built.
 
 ## Setting up Celery
 
@@ -137,6 +137,39 @@ Good to know:
 - Celery monitoring tools (Flower, events) show the job's class path, such as
   `myapp.jobs:ProcessPodcast`, instead of the shared `fiction_kit.run_job` task.
 
+## Dispatching after the transaction commits
+
+By default, a job dispatched inside a database transaction is sent only **once the
+transaction commits**, so a worker never picks up a job for a row it can't see yet. If the
+transaction rolls back, the job is never sent:
+
+```python
+with transaction.atomic():
+    podcast = Podcast.objects.create(...)
+    ProcessPodcast(podcast).dispatch()  # sent when the block commits
+```
+
+- Outside a transaction, the job is sent immediately.
+- A savepoint (nested `atomic()`) that rolls back drops only the jobs dispatched inside it.
+- The job's options and payload are checked, and the job captured, when you call
+  `dispatch()`. Errors raise there, not at commit time, and changes to the job after
+  `dispatch()` aren't sent.
+- If sending fails after the commit (say the broker is down), the error is raised as the
+  `atomic` block exits, as in Laravel. The data is already committed by then.
+- This applies to the `sync` connection too: it runs the job after the commit.
+- `dispatch_sync()` always runs immediately.
+- Transactions are tracked on the `default` database. A job dispatched inside
+  `atomic(using="other")` alone is sent immediately.
+
+To send immediately even inside a transaction, opt out per class or per dispatch:
+
+```python
+class ClearCache(Job):
+    after_commit = False
+
+ProcessPodcast(podcast).before_commit().dispatch()
+```
+
 ## Failures
 
 If `handle()` raises an exception, the worker calls `failed(exc)` and then re-raises the
@@ -145,7 +178,6 @@ logger, and the job's original exception is the one reported.
 
 ## Coming next
 
-Dispatching after the database transaction commits (`after_commit`), retries and backoff,
-`queue:work`, failed jobs with `queue:failed` / `queue:retry`, unique jobs, job middleware,
+Retries and backoff, `queue:work`, failed jobs with `queue:failed` / `queue:retry`, unique jobs, job middleware,
 `Bus.chain()` and `Queue.fake()`. See [Coming from Laravel](coming-from-laravel.md) for the
 planned API shape.

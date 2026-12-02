@@ -24,6 +24,8 @@ DELAY_SECONDS = 1
 
 pytestmark = [
     pytest.mark.usefixtures("job_log"),
+    # Dispatching outside a transaction, so after_commit sends at once.
+    pytest.mark.django_db(transaction=True),
     pytest.mark.skipif(
         not REDIS_URL, reason="REDIS_URL is not set; Redis integration tests need a Redis server"
     ),
