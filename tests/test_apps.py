@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 from io import StringIO
 
 from django.apps import apps
@@ -19,3 +22,23 @@ def test_django_system_checks_pass_with_the_app_installed() -> None:
     call_command("check", stdout=output)
 
     assert "no issues" in output.getvalue()
+
+
+def test_django_setup_registers_run_job_with_any_celery_app() -> None:
+    # A fresh interpreter, so nothing but django.setup() can have imported the task module:
+    # a worker loads Django, not fiction_kit.queue.tasks.
+    script = (
+        "import django; django.setup()\n"
+        "from celery import Celery\n"
+        "print('fiction_kit.run_job' in Celery(set_as_current=False).tasks)\n"
+    )
+
+    completed = subprocess.run(  # noqa: S603  # fixed argv, no shell, no user input
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, "DJANGO_SETTINGS_MODULE": "tests.settings"},
+    )
+
+    assert completed.stdout.strip() == "True"

@@ -28,13 +28,14 @@ Each one is added **in the sprint that first uses it**, not before.
 | Package | Used for | Install | Sprint |
 |---|---|---|---|
 | `celery` | Queue engine, Beat | core | 1 |
-| `redis` | Redis broker and cache locks | extra `[redis]` | 1 |
+| `redis` | Redis broker and cache locks (via `celery[redis]`, so kombu's version bounds apply) | extra `[redis]` | 1 |
 | `croniter` | Validate `.cron()` expressions, next-run times in `schedule:list` | core | 7 |
 | `markdown` | Markdown mail | extra `[mail]` | 4 |
 | `css-inline` | Inline CSS in HTML mail | extra `[mail]` | 4 |
 | `pusher` | Pusher-protocol broadcast driver | extra `[pusher]` | 8 |
 | `psycopg[binary]` | Run tests against PostgreSQL | dev | 0 |
 | `pre-commit` | Git hooks adapted from the Django template | dev | 0 |
+| `celery-types` | Type stubs so mypy strict covers Celery | dev | 1 |
 
 RabbitMQ needs no extra Python package (Celery's `kombu`/`amqp` already support it).
 
@@ -44,8 +45,6 @@ Ask before adding them. Each row says which sprint needs it.
 
 | Package / tool | Why | Sprint |
 |---|---|---|
-| `celery-types` (dev) | Type stubs so mypy strict covers Celery | 1 |
-| `pytest-celery` or own fixture (dev) | Start a real worker in integration tests | 2 |
 | `time-machine` (dev) | Freeze time in scheduler tests | 7 |
 | Local RabbitMQ install | Run broker tests locally (Redis is already installed) | 2 |
 | Local Soketi or Laravel Reverb | End-to-end broadcasting test | 9 |
@@ -125,9 +124,10 @@ Goal: the shared core that every feature depends on.
 ### Sprint 1: Queues, core
 Goal: dispatch a Laravel-style job and have a Celery worker run it.
 
-- [ ] **S1-01** Add `celery` (core) and `redis` (extra). Write a Celery integration spike, recorded in `docs/adr/0001-celery-integration.md`:
+- [x] **S1-01** Add `celery` (core) and `redis` (extra). Write a Celery integration spike, recorded in `docs/adr/0001-celery-integration.md`:
   - Every job runs through one generic task, `fiction_kit.run_job`, that receives the signed JSON payload.
   - Celery is forced to `task_serializer="json"` and `accept_content=["json"]`.
+  - `run_job` returns nothing (no payload in the result backend) and uses late acks. `ready()` registers it.
 - [ ] **S1-02** `Job` base class:
   - Methods: `handle()`, `failed(exc)`.
   - Attributes: `tries`, `backoff` (int or list), `timeout`, `retry_until`, `max_exceptions`, `queue`, `connection`, `after_commit`.
@@ -141,6 +141,9 @@ Goal: dispatch a Laravel-style job and have a Celery worker run it.
 - [ ] **S1-07** `fiction queue:work`: wraps `celery worker` and translates Laravel flags (`--queue`, `--concurrency`, `--timeout`, `--tries`, `--max-jobs`). Each flag Celery can't honour is documented.
 - [ ] **S1-08** `make:job` stub generator.
 
+Worker integration tests use Celery's own `celery.contrib.testing.worker.start_worker` (no extra dependency).
+A digest-pinned Redis service joins CI in Sprint 1. RabbitMQ follows in S2-07.
+
 **Done when:** a job dispatched in a test is run by a real worker on Redis, with retries and backoff following the configured timing.
 
 ### Sprint 2: Queues, reliability and testing
@@ -152,7 +155,7 @@ Goal: Laravel's failure handling, uniqueness, chains and fakes. Release **0.1.0*
 - [ ] **S2-04** `ShouldBeUnique` / `ShouldBeUniqueUntilProcessing` with `unique_id()` and `unique_for`.
 - [ ] **S2-05** `Bus.chain([...])`: the next job is dispatched only after the previous one succeeds, with a `.catch()` callback.
 - [ ] **S2-06** `Queue.fake()` with `assert_pushed`, `assert_pushed_on`, `assert_pushed_times`, `assert_not_pushed`, `assert_nothing_pushed` and `assert_chained`.
-- [ ] **S2-07** CI services for Redis and RabbitMQ. Integration tests run against both brokers. *(needs worker-fixture and local RabbitMQ approval)*
+- [ ] **S2-07** CI service for RabbitMQ (Redis arrives in Sprint 1). Integration tests run against both brokers. *(needs local RabbitMQ approval)*
 - [ ] **S2-08** Queue docs page, CHANGELOG, tag `v0.1.0`.
 
 **Done when:** failed jobs are recorded and retryable on both brokers, and fakes cover every dispatch path.

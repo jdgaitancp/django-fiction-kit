@@ -28,6 +28,8 @@ broadcasting, so the frontend can use `laravel-echo` unchanged.
 - Python 3.12+
 - Django 5.2 LTS, 6.0 or 6.1
 - PostgreSQL
+- Celery 5.7+ (installed with the package). For a Redis broker, install the
+  `redis` extra: `django-fiction-kit[redis]`
 
 ## Development
 

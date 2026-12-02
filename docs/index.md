@@ -20,7 +20,8 @@ Laravel-style queues, mail, notifications, scheduling and broadcasting for Djang
 2. Optionally configure it with a `FICTION` setting. See [Configuration](configuration.md).
 3. Run `python manage.py fiction` to see the available commands.
 
-Requirements: Python 3.12+, Django 5.2 LTS, 6.0 or 6.1, and PostgreSQL.
+Requirements: Python 3.12+, Django 5.2 LTS, 6.0 or 6.1, PostgreSQL, and Celery 5.7+
+(installed with the package; add the `redis` extra for a Redis broker).
 
 ## Guides
 
@@ -35,3 +36,7 @@ Requirements: Python 3.12+, Django 5.2 LTS, 6.0 or 6.1, and PostgreSQL.
 | [Notifications](notifications.md) | Planned for 0.3.0 |
 | [Task scheduling](scheduling.md) | Planned for 0.4.0 |
 | [Broadcasting](broadcasting.md) | Planned for 0.5.0 |
+
+## Architecture decisions
+
+- [ADR 0001: Celery integration](adr/0001-celery-integration.md)
