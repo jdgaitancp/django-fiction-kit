@@ -11,7 +11,7 @@ from celery.contrib.testing.worker import start_worker
 from django.test import override_settings
 from kombu import Queue
 
-from fiction_kit.queue import configure_celery
+from fiction_kit.queue import configure_celery, failed_jobs
 from fiction_kit.queue.connections import get_connection
 from fiction_kit.queue.models import FailedJob
 from fiction_kit.queue.payload import sign_job
@@ -121,3 +121,17 @@ def test_a_job_that_fails_for_good_is_recorded_with_its_queue(worker_app: Celery
     row = FailedJob.objects.get()
     assert (row.connection, row.queue, row.payload) == ("redis", QUEUE_NAME, token)
     assert "JobFailedError: handle broke" in row.exception
+
+
+def test_a_retried_failed_job_is_run_again_by_the_worker(worker_app: Celery) -> None:
+    row = FailedJob.objects.create(
+        connection="redis",
+        queue=QUEUE_NAME,
+        payload=sign_job(RecordJob("retried")),
+        exception="JobFailedError",
+    )
+
+    failed_jobs.retry(row)
+
+    wait_for_handled([("record", "retried")])
+    assert not FailedJob.objects.exists()

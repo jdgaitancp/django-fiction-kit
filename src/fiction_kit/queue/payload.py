@@ -8,6 +8,7 @@ broker.
 """
 
 import datetime
+import json
 from dataclasses import dataclass
 
 from fiction_kit import signing
@@ -80,3 +81,17 @@ def unsign_job(token: object) -> QueuedJob:
         raise InvalidPayload(f"Job {path} is abstract and can't be run.") from None
     job.__dict__.update(data)
     return QueuedJob(job=job, retry_until=retry_until)
+
+
+def peek_job_class(token: str) -> str | None:
+    """The job class path in ``token``, for display, or ``None`` if the token isn't a validly
+    signed job payload. Nothing is decoded: deleted models don't matter and nothing is
+    imported."""
+    try:
+        raw = signing.verify(token, purpose=PAYLOAD_PURPOSE)
+    except signing.InvalidSignature:
+        return None
+    # Signed by us, so it's JSON; the shape is still checked like any payload.
+    payload = json.loads(raw)
+    path = payload.get(JOB_KEY) if isinstance(payload, dict) else None
+    return path if isinstance(path, str) else None

@@ -30,7 +30,7 @@ Python. Use this page to find the Fiction Kit name for something you already kno
 | `php artisan queue:work` | `fiction queue:work` | Available |
 | `php artisan make:job ProcessPodcast` | `fiction make:job ProcessPodcast --app=podcasts` | Available |
 | `failed_jobs` table, `queue.failed.driver` | `fiction_failed_jobs` table, `FICTION["queue"]["failed"]["driver"]` (`database`, `null`) | Available |
-| `queue:failed`, `queue:retry` | `fiction queue:failed`, `queue:retry` | Planned, 0.1.0 |
+| `queue:failed`, `queue:retry`, `queue:forget`, `queue:flush`, `queue:prune-failed` | Same names under `fiction`. `queue:retry` takes IDs, `all` and `--queue` (no `--range`: IDs are UUIDs). `queue:flush` asks first; `--force` skips it | Available |
 | `Bus::chain([...])`, `Queue::fake()` | `Bus.chain([...])`, `Queue.fake()` | Planned, 0.1.0 |
 | `Mail::to($user)->queue(new OrderShipped($order))` | `Mail.to(user).queue(OrderShipped(order))` | Planned, 0.2.0 |
 | Markdown mailables | Markdown mail templates | Planned, 0.2.0 |

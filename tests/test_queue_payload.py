@@ -5,7 +5,13 @@ from django.utils import timezone
 
 from fiction_kit import signing
 from fiction_kit.queue import Job
-from fiction_kit.queue.payload import PAYLOAD_PURPOSE, QueuedJob, sign_job, unsign_job
+from fiction_kit.queue.payload import (
+    PAYLOAD_PURPOSE,
+    QueuedJob,
+    peek_job_class,
+    sign_job,
+    unsign_job,
+)
 from fiction_kit.serialization import InvalidPayload, ModelNotFound
 from fiction_kit.signing import InvalidSignature
 from tests.testapp import jobs
@@ -191,3 +197,24 @@ def test_errors_never_include_payload_values() -> None:
         unsign_job(token)
 
     assert "topsecret" not in str(error.value)
+
+
+def test_peek_job_class_reads_the_class_without_loading_models(author: Author) -> None:
+    token = sign_job(SendWelcome(author))
+    author.delete()  # decoding would now raise ModelNotFound; peeking doesn't decode
+
+    assert peek_job_class(token) == "tests.testapp.jobs:SendWelcome"
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        pytest.param('{"job": "tests.testapp.jobs:FailingJob"}:forged', id="forged"),
+        pytest.param(signing.sign({"no": "job key"}, purpose=PAYLOAD_PURPOSE), id="no-job-key"),
+        pytest.param(signing.sign({"job": 5}, purpose=PAYLOAD_PURPOSE), id="job-not-str"),
+        pytest.param(signing.sign(["a list"], purpose=PAYLOAD_PURPOSE), id="not-a-dict"),
+        pytest.param(signing.sign({"job": "x"}, purpose="mail"), id="other-purpose"),
+    ],
+)
+def test_peek_job_class_returns_none_for_payloads_it_cant_trust(token: str) -> None:
+    assert peek_job_class(token) is None

@@ -7,7 +7,7 @@ import pytest
 from django.test import override_settings
 
 from fiction_kit.serialization import RESERVED_KEY, PayloadError, dumps
-from fiction_kit.signing import InvalidSignature, sign, unsign
+from fiction_kit.signing import InvalidSignature, sign, unsign, verify
 from tests.testapp.models import Author
 
 QUEUE = "queue"
@@ -122,3 +122,14 @@ def test_invalid_purpose_is_rejected(purpose: str) -> None:
 def test_unsupported_values_are_rejected_when_signing() -> None:
     with pytest.raises(TypeError):
         sign(object(), purpose=QUEUE)
+
+
+def test_verify_returns_the_payload_json_without_decoding_it() -> None:
+    token = sign(VALUE, purpose=QUEUE)
+
+    assert json.loads(verify(token, purpose=QUEUE)) == json.loads(dumps(VALUE))
+
+
+def test_verify_rejects_a_forged_signature() -> None:
+    with pytest.raises(InvalidSignature):
+        verify('{"a": 1}:forged-signature', purpose=QUEUE)

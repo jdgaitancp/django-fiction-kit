@@ -2,8 +2,8 @@
 
 > **In progress for 0.1.0** (Sprints 1–2 in the [build plan](PLAN.md)). Jobs, dispatching
 > (including after-commit), retries, timeouts, connections, the Celery setup and `queue:work`
-> and the failed-jobs table exist. The failed-job commands, unique jobs, middleware, chains
-> and fakes come later in Sprint 2.
+> and failed jobs (table and commands) exist. Unique jobs, middleware, chains and fakes come
+> later in Sprint 2.
 
 ## Setting up Celery
 
@@ -300,9 +300,9 @@ What gets recorded:
   `after_commit` (the default) the job runs after the commit, so its row is kept.
 - **Messages that can't be run**: a forged or tampered token, or a payload naming a job
   that no longer exists. The message is stored as received (as JSON text if it isn't a
-  string) and nothing in it is run. Retrying such a row can't work, so `queue:retry` will
-  refuse it. Anyone who can write to your broker can add such rows, so keep the broker private
-  and prune the table (`queue:prune-failed`, coming in Sprint 2).
+  string) and nothing in it is run. Retrying such a row can't work, so `queue:retry` refuses
+  it. Anyone who can write to your broker can add such rows, so keep the broker private and
+  prune the table with `queue:prune-failed`.
 
 Not recorded: attempts that will be retried, and jobs the worker kills at their hard time
 limit (see [Timeouts](#timeouts)). With late acks, the broker redelivers those.
@@ -316,8 +316,36 @@ To record nothing, set `FICTION["queue"]["failed"] = {"driver": "null"}`.
 > readable as JSON. Treat the table like the rest of your user data. Fiction Kit never logs
 > or prints payloads, and `str(failed_job)` shows only the id, connection and queue.
 
+### Managing failed jobs
+
+```text
+python manage.py fiction queue:failed                      # list, newest first
+python manage.py fiction queue:retry 5f0c…  9a1b…          # retry these
+python manage.py fiction queue:retry all                   # retry every failed job
+python manage.py fiction queue:retry --queue=emails        # retry every failed job of a queue
+python manage.py fiction queue:forget 5f0c…                # delete one
+python manage.py fiction queue:flush                       # delete all (asks first; --force skips)
+python manage.py fiction queue:prune-failed --hours=48     # delete those older than 48 hours
+```
+
+- `queue:failed` shows when each job failed, its ID, `connection@queue` and job class. It
+  never prints the payload. A row whose payload isn't a validly signed job shows
+  `(invalid payload)`.
+- `queue:retry` sends each job back to the connection and queue it failed on, oldest
+  failure first, then deletes its row. Like Laravel, the job starts over: attempts reset and
+  `retry_until()` is evaluated again, so a job that missed its deadline gets a new one.
+  IDs and `--queue` can be combined.
+- A row is kept, and the command exits with an error, when it can't be retried: its payload
+  is forged or unrunnable (for example, a model it references was deleted), its connection
+  no longer exists, or sending fails. For a row on a `sync` connection, retrying runs the job
+  now; if it fails again, its original row is kept and no second row is added.
+- `queue:flush` asks for confirmation and deletes nothing without an explicit `y`, including
+  when there's no terminal to answer (cron, CI). Pass `--force` to skip the question.
+- Schedule `queue:prune-failed` to keep the table small. It defaults to 24 hours, like
+  Laravel.
+
 ## Coming next
 
-The `queue:failed` / `queue:retry` commands, unique jobs, job middleware,
+Unique jobs, job middleware,
 `Bus.chain()` and `Queue.fake()`. See [Coming from Laravel](coming-from-laravel.md) for the
 planned API shape.

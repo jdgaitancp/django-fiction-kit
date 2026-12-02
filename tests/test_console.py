@@ -132,15 +132,20 @@ def test_list_groups_commands_by_namespace_with_their_help() -> None:
 
     available = lines.index("Available commands:")
     assert lines[available + 1 :] == [
-        "  list        List all fiction commands.",
-        "  ping        Reply with pong.",
+        "  list                List all fiction commands.",
+        "  ping                Reply with pong.",
         " demo",
-        "  demo:fail   Always fail.",
-        "  demo:greet  Greet someone by name.",
+        "  demo:fail           Always fail.",
+        "  demo:greet          Greet someone by name.",
         " make",
-        "  make:job    Create a new job class in an app's jobs package.",
+        "  make:job            Create a new job class in an app's jobs package.",
         " queue",
-        "  queue:work  Start a Celery worker that processes queued jobs.",
+        "  queue:failed        List all failed queue jobs.",
+        "  queue:flush         Delete all failed queue jobs.",
+        "  queue:forget        Delete a failed queue job.",
+        "  queue:prune-failed  Delete failed queue jobs older than a number of hours.",
+        "  queue:retry         Retry failed queue jobs.",
+        "  queue:work          Start a Celery worker that processes queued jobs.",
     ]
 
 

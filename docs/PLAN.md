@@ -164,7 +164,10 @@ Goal: Laravel's failure handling, uniqueness, chains and fakes. Release **0.1.0*
   - `payload` is the signed token as received, so `queue:retry` can resend it. It may hold personal data: never logged or printed. `exception` is class, message and traceback.
   - Recorded: worker jobs out of attempts or past their deadline, sync jobs (including `dispatch_sync()`), and forged or unrunnable messages (stored as received, not retryable). The row is written in a savepoint. A write error is logged and doesn't hide the job's error.
   - The connection comes from the app (`configure_celery()` / `queue:work`), the queue from the delivery info. `FICTION["queue"]["failed"]["driver"]` is `database` (default) or `null`.
-- [ ] **S2-02** `queue:failed`, `queue:retry <id|all>`, `queue:forget <id>`, `queue:flush`, `queue:prune-failed --hours`.
+- [x] **S2-02** `queue:failed`, `queue:retry <id|all>`, `queue:forget <id>`, `queue:flush`, `queue:prune-failed --hours`.
+  - Logic in `fiction_kit.queue.failed_jobs`; commands only parse and print. `queue:failed` reads the job class from verified tokens without decoding (`signing.verify`, `payload.peek_job_class`) and never prints payloads.
+  - `queue:retry` takes IDs, `all` and `--queue` (no `--range`). It re-dispatches the rebuilt job (fresh `retry_until()`, attempts reset) and deletes the row in one transaction, so a failed send or a failing sync job keeps the original row. Forged or unrunnable rows and gone connections are refused. Errors while sending print only their class.
+  - `queue:flush` needs a `y` (no terminal means no), or `--force`. `queue:prune-failed --hours` defaults to 24.
 - [ ] **S2-03** Job middleware pipeline, with `WithoutOverlapping` and `RateLimited` (backed by cache locks and counters).
 - [ ] **S2-04** `ShouldBeUnique` / `ShouldBeUniqueUntilProcessing` with `unique_id()` and `unique_for`.
 - [ ] **S2-05** `Bus.chain([...])`: the next job is dispatched only after the previous one succeeds, with a `.catch()` callback.
