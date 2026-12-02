@@ -5,21 +5,17 @@ token is verified before anything in it is decoded, so a message forged on the b
 rejected without importing or running anything.
 """
 
+import logging
+
 from celery import shared_task
 
-from fiction_kit import signing
+from fiction_kit.queue.jobs import Job
+from fiction_kit.queue.payload import JOB_KIND, unsign_job
+from fiction_kit.support.importing import class_path
 
 RUN_JOB_TASK_NAME = "fiction_kit.run_job"
-PAYLOAD_PURPOSE = "queue"
 
-
-def decode_payload(token: object) -> object:
-    """Verify a queue token and decode it. Raises ``InvalidSignature`` before decoding
-    anything if the token is forged, tampered with, or signed for another purpose."""
-    if not isinstance(token, str):
-        # Celery messages are JSON, so a broker message can carry any JSON type here.
-        raise TypeError(f"A job payload must be a signed string, got {type(token).__name__}.")
-    return signing.unsign(token, purpose=PAYLOAD_PURPOSE)
+logger = logging.getLogger(__name__)
 
 
 # acks_late + reject_on_worker_lost: a job is acknowledged only after it finishes, so a
@@ -32,7 +28,26 @@ def decode_payload(token: object) -> object:
     reject_on_worker_lost=True,
 )
 def run_job(token: str) -> None:
-    """Run the job held in ``token``. Returns nothing, so no payload data ever reaches the
-    result backend."""
-    decode_payload(token)
-    # S1-02 builds the Job from the decoded payload and calls its handle().
+    """Rebuild the job held in ``token`` and run it. Returns nothing, so no payload data
+    ever reaches the result backend."""
+    job = unsign_job(token)
+    try:
+        job.handle()
+    except Exception as exc:
+        # Retries arrive in S1-06; until then every failure is final.
+        _call_failed_hook(job, exc)
+        raise
+
+
+def _call_failed_hook(job: Job, exc: Exception) -> None:
+    try:
+        job.failed(exc)
+    except Exception as hook_error:
+        # Log the hook's own error, then let the job's error propagate: that's what failed.
+        logger.error(
+            "%s.failed() raised %s while handling %s.",
+            class_path(type(job), kind=JOB_KIND),
+            type(hook_error).__name__,
+            type(exc).__name__,
+            exc_info=hook_error,
+        )

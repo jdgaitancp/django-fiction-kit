@@ -13,7 +13,6 @@ Error messages never include payload values, which may hold personal data.
 
 import datetime
 import enum
-import importlib
 import json
 import math
 import uuid
@@ -25,8 +24,9 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 
+from fiction_kit.support.importing import ClassPathError, class_path, import_class
+
 RESERVED_KEY = "__fiction__"
-ENUM_PATH_SEPARATOR = ":"
 
 
 class PayloadError(Exception):
@@ -101,13 +101,7 @@ def _encode_dict(value: dict[object, object]) -> dict[str, object]:
 
 
 def _encode_enum(value: enum.Enum) -> dict[str, object]:
-    enum_class = type(value)
-    if "<locals>" in enum_class.__qualname__:
-        raise TypeError(
-            f"Enum {enum_class.__qualname__} must be importable: define it at module level."
-        )
-    path = f"{enum_class.__module__}{ENUM_PATH_SEPARATOR}{enum_class.__qualname__}"
-    return _tagged("enum", cls=path, v=_encode(value.value))
+    return _tagged("enum", cls=class_path(type(value), kind="Enum"), v=_encode(value.value))
 
 
 def _encode_model(value: models.Model) -> dict[str, object]:
@@ -218,18 +212,10 @@ def _decode_enum(value: Mapping[str, object]) -> enum.Enum:
 
 
 def _import_enum(path: str) -> type[enum.Enum]:
-    module_name, separator, qualname = path.partition(ENUM_PATH_SEPARATOR)
-    if not separator or not module_name or ENUM_PATH_SEPARATOR in qualname:
-        raise InvalidPayload(f"Payload enum path {path!r} must look like 'module:Qualname'.")
     try:
-        target: object = importlib.import_module(module_name)
-        for attribute in qualname.split("."):
-            target = getattr(target, attribute)
-    except (ImportError, AttributeError):
-        raise InvalidPayload(f"Payload enum {path} can't be imported.") from None
-    if not (isinstance(target, type) and issubclass(target, enum.Enum)):
-        raise InvalidPayload(f"Payload enum path {path} doesn't point to an Enum.")
-    return target
+        return import_class(path, enum.Enum, kind="Payload enum")
+    except ClassPathError as error:
+        raise InvalidPayload(str(error)) from None
 
 
 def _decode_model(value: Mapping[str, object]) -> models.Model:

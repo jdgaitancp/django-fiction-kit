@@ -128,9 +128,10 @@ Goal: dispatch a Laravel-style job and have a Celery worker run it.
   - Every job runs through one generic task, `fiction_kit.run_job`, that receives the signed JSON payload.
   - Celery is forced to `task_serializer="json"` and `accept_content=["json"]`.
   - `run_job` returns nothing (no payload in the result backend) and uses late acks. `ready()` registers it.
-- [ ] **S1-02** `Job` base class:
-  - Methods: `handle()`, `failed(exc)`.
-  - Attributes: `tries`, `backoff` (int or list), `timeout`, `retry_until`, `max_exceptions`, `queue`, `connection`, `after_commit`.
+- [x] **S1-02** `Job` base class:
+  - Methods: `handle()`, `failed(exc)`, `retry_until()` (a method returning `datetime | None`, like Laravel's `retryUntil()`).
+  - Attributes: `tries`, `backoff` (int or list), `timeout`, `max_exceptions`, `queue`, `connection`, `after_commit`. `tries` and `timeout` default to `None`, meaning the worker's `--tries` / `--timeout`.
+  - Options are checked when a subclass is defined. The payload is the class path plus the instance `__dict__`, and the worker rebuilds the job without calling `__init__`.
 - [ ] **S1-03** `PendingDispatch`: `Job(...).dispatch()`, `.on_queue()`, `.on_connection()`, `.delay(seconds|timedelta|datetime)`, `.after_commit()` / `.before_commit()`, `dispatch_sync()`, `dispatch_if()` / `dispatch_unless()`.
 - [ ] **S1-04** `after_commit` is on by default (`transaction.on_commit`). Tests cover rollback, meaning the job is never sent.
 - [ ] **S1-05** Connections: map `FICTION["queue"]["connections"]` to brokers (`redis`, `rabbitmq`, `sync`), plus a helper that configures the project's own Celery app.

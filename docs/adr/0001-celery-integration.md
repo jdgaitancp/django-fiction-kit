@@ -61,7 +61,7 @@ Built in S1-02 and S1-03.
 | `tries = 0` (unlimited) | `max_retries = None` |
 | `backoff = 10` or `[1, 5, 10]` | `countdown` on each retry; the last list value repeats |
 | `timeout` | `soft_time_limit` and `time_limit` |
-| `retry_until` | `expires` |
+| `retry_until()` (a method, evaluated at dispatch) | `expires` |
 
 Built in S1-06.
 

@@ -31,7 +31,7 @@ Requirements: Python 3.12+, Django 5.2 LTS, 6.0 or 6.1, PostgreSQL, and Celery 5
 | [Console commands](console.md) | Available |
 | [Payloads and security](payloads.md) | Available |
 | [Coming from Laravel](coming-from-laravel.md) | Available |
-| [Queues](queues.md) | Planned for 0.1.0 |
+| [Queues](queues.md) | In progress for 0.1.0 |
 | [Mail](mail.md) | Planned for 0.2.0 |
 | [Notifications](notifications.md) | Planned for 0.3.0 |
 | [Task scheduling](scheduling.md) | Planned for 0.4.0 |

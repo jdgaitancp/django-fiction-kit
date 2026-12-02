@@ -1,14 +1,27 @@
+import logging
 from collections.abc import Iterator
 
 import pytest
 from celery import Celery
 
-from fiction_kit import signing
 from fiction_kit.queue.celery_config import JSON_ONLY
-from fiction_kit.queue.tasks import PAYLOAD_PURPOSE, RUN_JOB_TASK_NAME, decode_payload, run_job
+from fiction_kit.queue.payload import sign_job
+from fiction_kit.queue.tasks import RUN_JOB_TASK_NAME, run_job
 from fiction_kit.signing import InvalidSignature
+from tests.testapp import jobs
+from tests.testapp.jobs import BrokenFailedHook, FailingJob, JobFailedError, SendWelcome
+from tests.testapp.models import Author
 
-FORGED_TOKEN = '{"job": "x"}:forged'
+FORGED_TOKEN = '{"job": "tests.testapp.jobs:FailingJob", "data": {}}:forged'
+
+
+@pytest.fixture(autouse=True)
+def clear_job_log() -> Iterator[None]:
+    jobs.handled.clear()
+    jobs.failures.clear()
+    yield
+    jobs.handled.clear()
+    jobs.failures.clear()
 
 
 @pytest.fixture
@@ -20,43 +33,9 @@ def eager_app() -> Iterator[Celery]:
     app.close()
 
 
-def test_decode_payload_returns_a_signed_queue_payload() -> None:
-    token = signing.sign({"job": "x"}, purpose=PAYLOAD_PURPOSE)
-
-    assert decode_payload(token) == {"job": "x"}
-
-
-@pytest.mark.parametrize(
-    "token",
-    [
-        pytest.param("", id="empty"),
-        pytest.param('{"job": "x"}', id="unsigned"),
-        pytest.param(FORGED_TOKEN, id="forged"),
-    ],
-)
-def test_decode_payload_rejects_unsigned_or_forged_tokens(token: str) -> None:
-    with pytest.raises(InvalidSignature):
-        decode_payload(token)
-
-
-def test_decode_payload_rejects_a_tampered_payload() -> None:
-    token = signing.sign({"job": "x"}, purpose=PAYLOAD_PURPOSE)
-
-    with pytest.raises(InvalidSignature):
-        decode_payload(token.replace('"x"', '"y"'))
-
-
-def test_decode_payload_rejects_payloads_signed_for_another_purpose() -> None:
-    token = signing.sign({"job": "x"}, purpose="mail")
-
-    with pytest.raises(InvalidSignature):
-        decode_payload(token)
-
-
-@pytest.mark.parametrize("token", [None, b"bytes", {"job": "x"}, 1])
-def test_decode_payload_rejects_non_string_tokens(token: object) -> None:
-    with pytest.raises(TypeError, match="signed string"):
-        decode_payload(token)
+@pytest.fixture
+def author(db: None) -> Author:
+    return Author.objects.create(name="Ada")
 
 
 def test_run_job_is_registered_by_name_and_forces_json() -> None:
@@ -78,19 +57,46 @@ def test_json_only_config_refuses_every_other_content_type() -> None:
     }
 
 
-def test_run_job_runs_through_a_project_celery_app(eager_app: Celery) -> None:
-    token = signing.sign({"job": "x"}, purpose=PAYLOAD_PURPOSE)
+def test_run_job_rebuilds_the_job_and_calls_handle(eager_app: Celery, author: Author) -> None:
+    token = sign_job(SendWelcome(author, greeting="Hi"))
+    jobs.handled.clear()
     # shared_task attaches to every app, so the project's own app finds it by name.
     task = eager_app.tasks[RUN_JOB_TASK_NAME]
 
     result = task.apply_async(args=(token,))
 
+    assert jobs.handled == [("handle", (author, "Hi"))]
     # Nothing from the payload is returned, so the result backend never stores it.
     assert result.get() is None
 
 
-def test_run_job_rejects_a_forged_token_through_a_project_celery_app(eager_app: Celery) -> None:
+def test_a_failing_job_calls_failed_then_reraises() -> None:
+    with pytest.raises(JobFailedError) as error:
+        run_job(sign_job(FailingJob()))
+
+    assert jobs.failures == [("failed", error.value)]
+
+
+def test_an_error_in_failed_is_logged_and_the_job_error_still_raises(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.ERROR, logger="fiction_kit.queue"), pytest.raises(JobFailedError):
+        run_job(sign_job(BrokenFailedHook()))
+
+    assert caplog.messages == [
+        "tests.testapp.jobs:BrokenFailedHook.failed() raised RuntimeError while handling "
+        "JobFailedError."
+    ]
+    (record,) = caplog.records
+    # The hook's own traceback, so a broken failed() can be debugged.
+    assert record.exc_info is not None
+    assert isinstance(record.exc_info[1], RuntimeError)
+
+
+def test_a_forged_token_runs_nothing(eager_app: Celery) -> None:
     task = eager_app.tasks[RUN_JOB_TASK_NAME]
 
     with pytest.raises(InvalidSignature):
         task.apply_async(args=(FORGED_TOKEN,))
+
+    assert jobs.failures == []

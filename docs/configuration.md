@@ -15,7 +15,7 @@ FICTION = {
 
 | Key | Used by | Status |
 |---|---|---|
-| `queue` | [Queues](queues.md) | Planned for 0.1.0 |
+| `queue` | [Queues](queues.md) | In progress for 0.1.0 |
 | `mail` | [Mail](mail.md) | Planned for 0.2.0 |
 | `schedule` | [Task scheduling](scheduling.md) | Planned for 0.4.0 |
 | `broadcast` | [Broadcasting](broadcasting.md) | Planned for 0.5.0 |
