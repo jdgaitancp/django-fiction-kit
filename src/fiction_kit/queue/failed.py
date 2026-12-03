@@ -14,7 +14,6 @@ from django.db import DatabaseError, router, transaction
 
 from fiction_kit import conf
 from fiction_kit.queue.config import ConnectionConfig
-from fiction_kit.queue.models import FailedJob
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +37,11 @@ def record_failure(origin: Origin, message: object, exc: BaseException) -> None:
     ``null`` driver is configured."""
     if conf.get_config().queue.failed.driver == "null":
         return
+    # Imported here, not at module level: fiction_kit.queue is imported from a project's
+    # celery.py before Django has loaded its apps, and defining a model then raises
+    # AppRegistryNotReady.
+    from fiction_kit.queue.models import FailedJob  # noqa: PLC0415
+
     try:
         # A savepoint: a failed insert inside the caller's transaction (a sync job) must not
         # leave that transaction unusable.
