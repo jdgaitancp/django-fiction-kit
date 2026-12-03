@@ -29,8 +29,13 @@ def flaky(**options: object) -> FlakyJob:
 
 
 def run_attempt(job: FlakyJob, attempt: int, deadline: datetime.datetime | None = None) -> None:
+    # A FlakyJob raises on every attempt, so each earlier attempt was an exception.
     execution.run(
-        sign_job(job, retry_until=deadline), origin=ORIGIN, attempt=attempt, allow_retry=True
+        sign_job(job, retry_until=deadline),
+        origin=ORIGIN,
+        attempt=attempt,
+        exceptions=attempt - 1,
+        allow_retry=True,
     )
 
 

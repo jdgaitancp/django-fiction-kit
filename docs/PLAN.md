@@ -168,7 +168,10 @@ Goal: Laravel's failure handling, uniqueness, chains and fakes. Release **0.1.0*
   - Logic in `fiction_kit.queue.failed_jobs`; commands only parse and print. `queue:failed` reads the job class from verified tokens without decoding (`signing.verify`, `payload.peek_job_class`) and never prints payloads.
   - `queue:retry` takes IDs, `all` and `--queue` (no `--range`). It re-dispatches the rebuilt job (fresh `retry_until()`, attempts reset) and deletes the row in one transaction, so a failed send or a failing sync job keeps the original row. Forged or unrunnable rows and gone connections are refused. Errors while sending print only their class.
   - `queue:flush` needs a `y` (no terminal means no), or `--force`. `queue:prune-failed --hours` defaults to 24.
-- [ ] **S2-03** Job middleware pipeline, with `WithoutOverlapping` and `RateLimited` (backed by cache locks and counters).
+- [x] **S2-03** Job middleware pipeline, with `WithoutOverlapping` and `RateLimited` (backed by cache locks and counters).
+  - `Job.middleware()` (called on the worker) and `Job.release(delay)`. A release counts as an attempt (Laravel), not as an exception: `max_exceptions` now counts exceptions, passed between attempts as an unsigned, validated `run_job` kwarg. A last-attempt release fails with `MaxAttemptsExceeded`; a sync release raises `JobReleased`.
+  - Django's `default` cache (must be shared). `WithoutOverlapping` locks hold an owner token and expire after the attempt's time limit plus grace (`queue:work --timeout` reaches `run_job`). `RateLimited` uses named limiters (`fiction_kit.rate_limiting`), aligned fixed windows and atomic `incr`. Unknown limiter names fail the job. Cache keys are hashed.
+  - ThrottlesExceptions and Skip are left for later.
 - [ ] **S2-04** `ShouldBeUnique` / `ShouldBeUniqueUntilProcessing` with `unique_id()` and `unique_for`.
 - [ ] **S2-05** `Bus.chain([...])`: the next job is dispatched only after the previous one succeeds, with a `.catch()` callback.
 - [ ] **S2-06** `Queue.fake()` with `assert_pushed`, `assert_pushed_on`, `assert_pushed_times`, `assert_not_pushed`, `assert_nothing_pushed` and `assert_chained`.

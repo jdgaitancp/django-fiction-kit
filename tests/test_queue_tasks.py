@@ -4,16 +4,23 @@ from collections.abc import Iterator
 import pytest
 from celery import Celery
 
-from fiction_kit.queue.celery_config import DEFAULT_TRIES_SETTING, JSON_ONLY
+from fiction_kit.queue import execution
+from fiction_kit.queue.celery_config import (
+    DEFAULT_TIMEOUT_SETTING,
+    DEFAULT_TRIES_SETTING,
+    JSON_ONLY,
+)
 from fiction_kit.queue.payload import sign_job
 from fiction_kit.queue.tasks import RUN_JOB_TASK_NAME, run_job
 from fiction_kit.signing import InvalidSignature
 from tests.testapp import jobs
 from tests.testapp.jobs import (
+    AlternatingJob,
     BrokenFailedHook,
     FailingJob,
     FlakyJob,
     JobFailedError,
+    RecordJob,
     SendWelcome,
     attempts,
 )
@@ -138,3 +145,29 @@ def test_run_job_reads_the_workers_default_tries_from_the_app(eager_app: Celery)
         eager_app.tasks[RUN_JOB_TASK_NAME].apply_async(args=(sign_job(job),)).get()
 
     assert attempts() == 2
+
+
+def test_the_exception_count_travels_between_attempts_and_releases_dont_add_to_it(
+    eager_app: Celery,
+) -> None:
+    # Odd attempts release, even ones raise; max_exceptions = 2 and tries = 0.
+    with pytest.raises(JobFailedError):
+        eager_app.tasks[RUN_JOB_TASK_NAME].apply_async(args=(sign_job(AlternatingJob()),)).get()
+
+    # Attempts 2 and 4 raised: the second exception ends the job, after 4 attempts.
+    assert attempts() == 4
+    assert [name for name, _ in jobs.failures] == ["failed"]
+
+
+def test_run_job_passes_the_workers_timeout_to_middleware(
+    eager_app: Celery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[int | None] = []
+    monkeypatch.setattr(
+        RecordJob, "handle", lambda job: seen.append(execution.attempt_time_limit())
+    )
+    eager_app.conf.update({DEFAULT_TIMEOUT_SETTING: 90})
+
+    eager_app.tasks[RUN_JOB_TASK_NAME].apply_async(args=(sign_job(RecordJob("x")),)).get()
+
+    assert seen == [90]

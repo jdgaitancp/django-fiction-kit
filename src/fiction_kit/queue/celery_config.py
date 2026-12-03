@@ -27,6 +27,9 @@ HARD_TIME_LIMIT_GRACE = 5
 
 # App setting holding `queue:work --tries`: the attempts for jobs that don't set `tries`.
 DEFAULT_TRIES_SETTING = "fiction_default_tries"
+# App setting holding `queue:work --timeout`: the time limit of jobs that don't set `timeout`
+# (0: none). Middleware locks expire after it.
+DEFAULT_TIMEOUT_SETTING = "fiction_default_timeout"
 # App setting holding the name of the connection the app points at, recorded with failures.
 CONNECTION_SETTING = "fiction_connection"
 

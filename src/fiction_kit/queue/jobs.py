@@ -3,10 +3,23 @@
 import datetime
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
+
+from fiction_kit.support.durations import duration_seconds
+from fiction_kit.support.validation import check_int
 
 if TYPE_CHECKING:
     from fiction_kit.queue.dispatch import Delay, PendingDispatch
+    from fiction_kit.queue.middleware import JobMiddleware
+
+
+class ReleaseRequested(Exception):
+    """Raised by ``Job.release()``: end this attempt and queue the job again after
+    ``delay`` seconds."""
+
+    def __init__(self, delay: float) -> None:
+        super().__init__(f"Release for {delay} s.")
+        self.delay = delay
 
 
 class Job(ABC):
@@ -50,6 +63,16 @@ class Job(ABC):
         """The time after which the job is no longer attempted, computed at dispatch.
         ``None`` means no deadline."""
         return None
+
+    def middleware(self) -> "Sequence[JobMiddleware]":
+        """Middleware the job runs through on every attempt, outermost first. Called on the
+        worker, so it isn't part of the payload."""
+        return ()
+
+    def release(self, delay: float | datetime.timedelta = 0) -> NoReturn:
+        """End this attempt and put the job back on its queue after ``delay``. It counts as
+        an attempt, like Laravel's ``release()``, but not as an exception."""
+        raise ReleaseRequested(duration_seconds(delay, what="A release delay"))
 
     # Dispatching: set options, then call dispatch(), e.g.
     # ProcessPodcast(podcast).on_queue("audio").delay(60).dispatch()
@@ -113,15 +136,7 @@ def check_options(source: Job | type[Job]) -> None:
 def _check_count(label: str, value: object, *, minimum: int) -> None:
     if value is None:
         return
-    _check_int(label, value, minimum=minimum)
-
-
-def _check_int(label: str, value: object, *, minimum: int) -> None:
-    # bool is an int subclass, but `tries = True` is a mistake, not 1.
-    if not isinstance(value, int) or isinstance(value, bool):
-        raise TypeError(f"{label} must be an int, got {type(value).__name__}.")
-    if value < minimum:
-        raise ValueError(f"{label} must be at least {minimum}.")
+    check_int(label, value, minimum=minimum)
 
 
 def _check_backoff(label: str, value: object) -> None:
@@ -129,9 +144,9 @@ def _check_backoff(label: str, value: object) -> None:
         if not value:
             raise ValueError(f"{label} must not be empty.")
         for delay in value:
-            _check_int(label, delay, minimum=0)
+            check_int(label, delay, minimum=0)
     else:
-        _check_int(label, value, minimum=0)
+        check_int(label, value, minimum=0)
 
 
 def _check_name(label: str, value: object) -> None:

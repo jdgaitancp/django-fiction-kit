@@ -10,6 +10,7 @@ from celery import Celery
 
 from fiction_kit import conf
 from fiction_kit.queue.celery_config import (
+    DEFAULT_TIMEOUT_SETTING,
     DEFAULT_TRIES_SETTING,
     JSON_ONLY,
     apply_connection,
@@ -68,7 +69,9 @@ def prepare_worker(options: WorkerOptions) -> PreparedWorker:
     # Same guarantees as configure_celery(), for the chosen connection.
     app.conf.update(JSON_ONLY)
     apply_connection(app, connection)
-    app.conf.update({DEFAULT_TRIES_SETTING: options.tries})
+    app.conf.update(
+        {DEFAULT_TRIES_SETTING: options.tries, DEFAULT_TIMEOUT_SETTING: options.timeout}
+    )
     queues = options.queues or (connection.queue,)
     return PreparedWorker(app, connection, queues, _argv(options, queues))
 

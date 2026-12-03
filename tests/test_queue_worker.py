@@ -10,7 +10,11 @@ from django.core.management.color import no_style
 from django.test import override_settings
 
 from fiction_kit.fiction_commands import QueueWorkCommand
-from fiction_kit.queue.celery_config import DEFAULT_TRIES_SETTING, JSON_ONLY
+from fiction_kit.queue.celery_config import (
+    DEFAULT_TIMEOUT_SETTING,
+    DEFAULT_TRIES_SETTING,
+    JSON_ONLY,
+)
 from tests import celery_app
 
 REDIS_URL = "redis://localhost:6379/7"
@@ -50,6 +54,7 @@ def worker(monkeypatch: pytest.MonkeyPatch) -> Iterator[WorkerCalls]:
                 "task_default_queue",
                 "broker_transport_options",
                 DEFAULT_TRIES_SETTING,
+                DEFAULT_TIMEOUT_SETTING,
                 *JSON_ONLY,
             )
         }
@@ -82,6 +87,8 @@ def test_defaults_match_laravels_queue_work(worker: WorkerCalls) -> None:
     assert worker.conf["broker_url"] == REDIS_URL
     assert worker.conf["broker_transport_options"] == {"visibility_timeout": 900}
     assert worker.conf[DEFAULT_TRIES_SETTING] == 1
+    # Read by run_job, so middleware locks expire with the worker's time limit.
+    assert worker.conf[DEFAULT_TIMEOUT_SETTING] == 60
 
 
 @worker_settings
@@ -112,6 +119,7 @@ def test_timeout_zero_disables_the_workers_time_limits(worker: WorkerCalls) -> N
 
     assert worker.argv is not None
     assert not any("time-limit" in arg for arg in worker.argv)
+    assert worker.conf[DEFAULT_TIMEOUT_SETTING] == 0
 
 
 @worker_settings

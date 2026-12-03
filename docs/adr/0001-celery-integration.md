@@ -18,6 +18,13 @@ Laravel-shaped jobs travel through Celery without giving up the security rules i
 Every job is sent as the same Celery task, `fiction_kit.run_job`, with one argument: a signed
 token from `fiction_kit.signing.sign(payload, purpose="queue")`.
 
+*Revised in S2-03.* Retries also carry an `exceptions` keyword: how many earlier attempts
+raised, for `max_exceptions` (releases count as attempts but not as exceptions). It's
+unsigned, because it changes between attempts while the token doesn't. `run_job` validates
+it as a non-negative int and records a bad value as a failed job. Tampering with it can only
+change how many retries a job gets, and anyone who can write to the broker can already drop
+or replay messages.
+
 - Job classes are **not** Celery tasks. Adding a job needs no Celery registration, and a
   broker message can only ever name one task, which Fiction Kit controls.
 - `run_job` verifies the signature first (`unsign` raises `InvalidSignature` before

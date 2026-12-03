@@ -6,7 +6,6 @@ Laravel sends a job when its ``PendingDispatch`` is destroyed, so options may fo
 
 import datetime
 import functools
-import math
 from typing import Self
 
 from django.conf import settings
@@ -20,6 +19,7 @@ from fiction_kit.queue.connections import SendOptions, get_connection
 from fiction_kit.queue.failed import Origin
 from fiction_kit.queue.jobs import Job, check_options
 from fiction_kit.queue.payload import JOB_KIND, sign_job
+from fiction_kit.support.durations import duration_seconds
 from fiction_kit.support.importing import class_path
 
 type Delay = int | float | datetime.timedelta | datetime.datetime
@@ -133,14 +133,6 @@ def _resolve_delay(delay: object) -> tuple[float | None, datetime.datetime | Non
     """Return ``(countdown, eta)`` for Celery, exactly one of them set."""
     if isinstance(delay, datetime.datetime):
         return None, _aware(delay, "A delay datetime")
-    if isinstance(delay, datetime.timedelta):
-        seconds = delay.total_seconds()
-    elif isinstance(delay, int | float) and not isinstance(delay, bool):
-        seconds = delay
-    else:
-        raise TypeError(
-            f"A delay must be seconds, a timedelta or a datetime, got {type(delay).__name__}."
-        )
-    if not math.isfinite(seconds) or seconds < 0:
-        raise ValueError("A delay must be a finite, non-negative number of seconds.")
-    return seconds, None
+    return duration_seconds(
+        delay, what="A delay", accepted="seconds, a timedelta or a datetime"
+    ), None

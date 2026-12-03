@@ -31,6 +31,8 @@ Python. Use this page to find the Fiction Kit name for something you already kno
 | `php artisan make:job ProcessPodcast` | `fiction make:job ProcessPodcast --app=podcasts` | Available |
 | `failed_jobs` table, `queue.failed.driver` | `fiction_failed_jobs` table, `FICTION["queue"]["failed"]["driver"]` (`database`, `null`) | Available |
 | `queue:failed`, `queue:retry`, `queue:forget`, `queue:flush`, `queue:prune-failed` | Same names under `fiction`. `queue:retry` takes IDs, `all` and `--queue` (no `--range`: IDs are UUIDs). `queue:flush` asks first; `--force` skips it | Available |
+| `public function middleware()`, `$this->release(10)` | `def middleware(self)`, `self.release(10)` | Available |
+| `WithoutOverlapping`, `RateLimited`, `RateLimiter::for()` | `fiction_kit.queue.middleware.WithoutOverlapping`, `RateLimited`, `fiction_kit.rate_limiting.rate_limiter.define()` | Available |
 | `Bus::chain([...])`, `Queue::fake()` | `Bus.chain([...])`, `Queue.fake()` | Planned, 0.1.0 |
 | `Mail::to($user)->queue(new OrderShipped($order))` | `Mail.to(user).queue(OrderShipped(order))` | Planned, 0.2.0 |
 | Markdown mailables | Markdown mail templates | Planned, 0.2.0 |
@@ -65,6 +67,10 @@ These are deliberate. They're documented here rather than hidden.
   at the timeout.
 - **Redelivered jobs:** a job redelivered after a worker crash keeps its attempt count.
   Laravel counts each delivery as an attempt.
+- **Job middleware:** `WithoutOverlapping` locks expire with the attempt's time limit by
+  default, where Laravel's never expire. Rate limit windows are aligned to the clock. An
+  unknown rate limiter name fails the job instead of running it unlimited. `release()` on a
+  synchronous job raises `JobReleased`.
 - **Payloads:** they're signed JSON, never PHP-style serialized objects. Only the types listed
   in [Payloads and security](payloads.md) can be passed to a job.
 - **Command options:** Django's global options (`--settings`, `--verbosity`) go before the

@@ -2,7 +2,7 @@
 
 > **In progress for 0.1.0** (Sprints 1–2 in the [build plan](PLAN.md)). Jobs, dispatching
 > (including after-commit), retries, timeouts, connections, the Celery setup and `queue:work`
-> and failed jobs (table and commands) exist. Unique jobs, middleware, chains and fakes come
+> failed jobs (table and commands) and job middleware exist. Unique jobs, chains and fakes come
 > later in Sprint 2.
 
 ## Setting up Celery
@@ -344,8 +344,105 @@ python manage.py fiction queue:prune-failed --hours=48     # delete those older 
 - Schedule `queue:prune-failed` to keep the table small. It defaults to 24 hours, like
   Laravel.
 
+## Job middleware
+
+Like Laravel, a job can run through middleware on every attempt. List it in `middleware()`,
+outermost first:
+
+```python
+from fiction_kit.queue import Job
+from fiction_kit.queue.middleware import RateLimited, WithoutOverlapping
+
+
+class SyncInventory(Job):
+    tries = 0  # releases count as attempts; see below
+
+    def __init__(self, store: Store) -> None:
+        self.store = store
+
+    def middleware(self):
+        return [WithoutOverlapping(self.store.pk).release_after(30), RateLimited("inventory")]
+
+    def handle(self) -> None: ...
+```
+
+`middleware()` runs on the worker, so middleware isn't stored in the payload. A middleware is
+any object with `handle(job, next_)`: call `next_(job)` to continue, return without calling it
+to skip the job (it isn't recorded as failed), or call `job.release(delay)`. An exception in a
+middleware is the job's exception.
+
+### Releasing a job
+
+`self.release(delay=0)` (in `handle()` or a middleware) ends the attempt and puts the job back
+on its queue after `delay` seconds or a `timedelta`.
+
+- **A release counts as an attempt**, like Laravel. A job with `tries = 3` that's released
+  three times fails with `fiction_kit.queue.execution.MaxAttemptsExceeded`. With the worker's
+  default of one try, the first release fails the job. For jobs that may wait, set
+  `tries = 0` with a `retry_until()` deadline, or a higher `tries`.
+- **A release isn't an exception:** `max_exceptions` counts only attempts that raised.
+- A release that would start after the job's `retry_until()` deadline fails it with
+  `JobDeadlinePassed`.
+- A job running synchronously (sync connection or `dispatch_sync()`) has no queue to go back
+  to: `release()` raises `fiction_kit.queue.execution.JobReleased` to the caller. It isn't
+  recorded as failed.
+
+### Preventing overlaps
+
+`WithoutOverlapping(key)` runs at most one job per key at a time. An overlapping job is
+released at once, or after `release_after(seconds)`; with `dont_release()` it's dropped.
+
+- The lock is per job class; `shared()` shares it across classes using the same key.
+- It expires after the attempt's time limit (the job's `timeout`, or `queue:work --timeout`)
+  plus 5 seconds, so a crashed worker can't hold it forever. `expire_after(seconds)` sets it
+  explicitly. With no time limit at all, it never expires. (Laravel's never expires unless
+  you set it.)
+- Only the worker that took a lock frees it. Django's cache has no atomic compare-and-delete,
+  so there's a tiny window in which an expired lock taken over by another worker could be
+  freed; the expiry bounds it.
+
+### Rate limiting
+
+Define named limiters once, for example in your `AppConfig.ready()`:
+
+```python
+from fiction_kit.rate_limiting import Limit, rate_limiter
+
+rate_limiter.define("inventory", lambda job: Limit.per_minute(10).by(job.store.pk))
+rate_limiter.define("backups", lambda job: [Limit.per_hour(1), Limit.per_day(5).by("all")])
+```
+
+`Limit.per_second`, `per_minute`, `per_minutes(decay_minutes, max_attempts)`, `per_hour`,
+`per_day` and `none()` mirror Laravel's. `by(key)` counts separately per key. Then use
+`RateLimited("inventory")` in `middleware()`. A job over the limit is released until its
+window resets, plus 3 seconds like Laravel, or dropped with `dont_release()`.
+
+- Windows are fixed and aligned to the clock: a per-minute limit resets at each minute.
+- Counting is atomic (`cache.incr`), and a blocked job doesn't use up its other limits.
+- An unknown limiter name fails the job with a clear error. Laravel runs the job without a
+  limit, which would let a typo silently disable it.
+- Keys are hashed before they reach the cache, so `by(user.email)` is safe on any backend and
+  the address isn't stored in clear text.
+
+### The cache
+
+Locks and counters use Django's `default` cache. **It must be shared by every worker**, for
+example Redis:
+
+```python
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": env("REDIS_CACHE_URL"),
+    }
+}
+```
+
+Django's default `LocMemCache` lives inside one process, so with it two workers can overlap
+and each counts its own rate limit.
+
 ## Coming next
 
-Unique jobs, job middleware,
+Unique jobs,
 `Bus.chain()` and `Queue.fake()`. See [Coming from Laravel](coming-from-laravel.md) for the
 planned API shape.

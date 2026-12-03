@@ -2,10 +2,13 @@
 
 import datetime
 import time
+from collections.abc import Callable, Sequence
+from typing import Any
 
 from celery.exceptions import SoftTimeLimitExceeded
 
 from fiction_kit.queue import Job
+from fiction_kit.queue.middleware import JobMiddleware, RateLimited, WithoutOverlapping
 from fiction_kit.queue.models import FailedJob
 from tests.testapp.models import Author
 
@@ -129,3 +132,151 @@ class CountsFailedRows(Job):
 
     def failed(self, exc: BaseException) -> None:
         handled.append(("failed_rows", FailedJob.objects.count()))
+
+
+class Layer:
+    """Middleware that records when it runs, around the rest of the pipeline."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def handle(self, job: Job, next_: Callable[[Job], None]) -> None:
+        handled.append(("before", self.name))
+        next_(job)
+        handled.append(("after", self.name))
+
+
+class Gate:
+    """Middleware that stops the job without running it."""
+
+    def handle(self, job: Job, next_: Callable[[Job], None]) -> None:
+        handled.append(("gate", "closed"))
+
+
+class BrokenLayer:
+    def handle(self, job: Job, next_: Callable[[Job], None]) -> None:
+        raise JobFailedError("middleware broke")
+
+
+MIDDLEWARE: dict[str, Callable[[], JobMiddleware]] = {
+    "a": lambda: Layer("a"),
+    "b": lambda: Layer("b"),
+    "gate": Gate,
+    "broken": BrokenLayer,
+}
+
+
+class LayeredJob(Job):
+    """Runs through the named middleware from MIDDLEWARE, then records its value."""
+
+    def __init__(self, value: str, layers: list[str]) -> None:
+        self.value = value
+        self.layers = layers
+
+    def middleware(self) -> Sequence[JobMiddleware]:
+        return [MIDDLEWARE[name]() for name in self.layers]
+
+    def handle(self) -> None:
+        handled.append(("handle", self.value))
+
+    def failed(self, exc: BaseException) -> None:
+        failures.append(("failed", exc))
+
+
+class NotMiddlewareJob(Job):
+    """Returns something that isn't middleware: the worker must reject it."""
+
+    # Any, because the point is to break the declared type at runtime.
+    def middleware(self) -> Sequence[Any]:
+        return [object()]
+
+    def handle(self) -> None:
+        handled.append(("handle", "ran anyway"))
+
+
+class ReleasingJob(Job):
+    """Releases itself on every attempt, recording each one."""
+
+    def __init__(self, delay: int) -> None:
+        self.delay_seconds = delay
+
+    def handle(self) -> None:
+        handled.append((ATTEMPT, time.monotonic()))
+        self.release(self.delay_seconds)
+
+    def failed(self, exc: BaseException) -> None:
+        failures.append(("failed", exc))
+
+
+class AlternatingJob(Job):
+    """Odd attempts release, even attempts raise: only the raises are exceptions."""
+
+    tries = 0
+    max_exceptions = 2
+
+    def handle(self) -> None:
+        handled.append((ATTEMPT, time.monotonic()))
+        if attempts() % 2:
+            self.release(0)
+        raise JobFailedError("even attempt")
+
+    def failed(self, exc: BaseException) -> None:
+        failures.append(("failed", exc))
+
+
+class OverlapJob(Job):
+    """Records its value inside a WithoutOverlapping lock built from its options."""
+
+    timeout: int | None = 30
+
+    def __init__(
+        self,
+        value: str,
+        key: str = "",
+        *,
+        release_after: int | None = None,
+        expire_after: int | None = None,
+        dont_release: bool = False,
+        shared: bool = False,
+    ) -> None:
+        self.value = value
+        self.key = key
+        self.release_after_seconds = release_after
+        self.expire_after_seconds = expire_after
+        self.dont_release = dont_release
+        self.shared = shared
+
+    def middleware(self) -> Sequence[JobMiddleware]:
+        lock = WithoutOverlapping(self.key)
+        if self.release_after_seconds is not None:
+            lock = lock.release_after(self.release_after_seconds)
+        if self.expire_after_seconds is not None:
+            lock = lock.expire_after(self.expire_after_seconds)
+        if self.dont_release:
+            lock = lock.dont_release()
+        if self.shared:
+            lock = lock.shared()
+        return [lock]
+
+    def handle(self) -> None:
+        handled.append(("overlap", self.value))
+
+
+class OtherOverlapJob(OverlapJob):
+    """Same lock key as OverlapJob, different class."""
+
+
+class LimitedJob(Job):
+    """Rate limited by the named limiter."""
+
+    def __init__(self, value: str, limiter: str = "tests", dont_release: bool = False) -> None:
+        self.value = value
+        self.limiter = limiter
+        self.dont_release = dont_release
+
+    def middleware(self) -> Sequence[JobMiddleware]:
+        limited = RateLimited(self.limiter)
+        return [limited.dont_release() if self.dont_release else limited]
+
+    def handle(self) -> None:
+        handled.append(("limited", self.value))

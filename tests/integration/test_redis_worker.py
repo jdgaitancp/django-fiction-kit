@@ -1,6 +1,7 @@
 """A real Celery worker consuming from a real Redis. Needs REDIS_URL (CI sets it)."""
 
 import itertools
+import math
 import os
 import time
 from collections.abc import Callable, Iterator
@@ -8,15 +9,18 @@ from collections.abc import Callable, Iterator
 import pytest
 from celery import Celery
 from celery.contrib.testing.worker import start_worker
+from django.core.cache import cache
 from django.test import override_settings
 from kombu import Queue
 
+from fiction_kit import rate_limiting
 from fiction_kit.queue import configure_celery, failed_jobs
 from fiction_kit.queue.connections import get_connection
 from fiction_kit.queue.models import FailedJob
 from fiction_kit.queue.payload import sign_job
+from fiction_kit.rate_limiting import Limit, RateLimiter
 from tests.testapp import jobs
-from tests.testapp.jobs import ATTEMPT, FailingJob, FlakyJob, RecordJob, attempts
+from tests.testapp.jobs import ATTEMPT, FailingJob, FlakyJob, LimitedJob, RecordJob, attempts
 
 REDIS_URL = os.environ.get("REDIS_URL", "")
 WAIT_SECONDS = 15.0
@@ -135,3 +139,38 @@ def test_a_retried_failed_job_is_run_again_by_the_worker(worker_app: Celery) -> 
 
     wait_for_handled([("record", "retried")])
     assert not FailedJob.objects.exists()
+
+
+@pytest.fixture
+def redis_cache(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Django's cache on Redis, shared by the test and the worker, and a fresh limiter."""
+    backend = {"BACKEND": "django.core.cache.backends.redis.RedisCache", "LOCATION": REDIS_URL}
+    monkeypatch.setattr(rate_limiting, "rate_limiter", RateLimiter(clock=_near_a_minute_boundary()))
+    with override_settings(CACHES={"default": backend}):
+        cache.clear()
+        yield
+        cache.clear()
+
+
+def _near_a_minute_boundary() -> Callable[[], float]:
+    """A real-time clock shifted to 1.5 s before a minute boundary, so two jobs run back to
+    back fall in the same one-minute window, and the next window opens 1.5 s later."""
+    now = time.time()
+    offset = (math.floor(now / 60) + 1) * 60 - 1.5 - now
+    return lambda: time.time() + offset
+
+
+@pytest.mark.usefixtures("redis_cache")
+def test_a_rate_limited_job_is_released_then_run_by_a_real_worker(worker_app: Celery) -> None:
+    rate_limiting.rate_limiter.define("tests", lambda job: Limit.per_minute(1).by("redis"))
+    first, second = LimitedJob("first"), LimitedJob("second")
+    second.tries = 0  # a release counts as an attempt; keep trying until the window resets
+
+    first.dispatch()
+    wait_for_handled([("limited", "first")])
+    started = time.monotonic()
+    second.dispatch()  # same window, so over the limit
+
+    # Released until the window resets (1.5 s), plus Laravel's 3 s padding.
+    wait_for_handled([("limited", "first"), ("limited", "second")])
+    assert time.monotonic() - started >= rate_limiting.RELEASE_PADDING
