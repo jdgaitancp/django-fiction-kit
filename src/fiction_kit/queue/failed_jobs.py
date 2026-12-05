@@ -112,7 +112,9 @@ def retry(row: FailedJob) -> None:
         # A queryset delete, so `row` keeps its pk for the caller's messages.
         FailedJob.objects.filter(pk=row.pk).delete()
         # Sent now, inside the transaction: the row is only gone once the job is on its way.
-        pending.before_commit().dispatch()
+        if not pending.before_commit().dispatch():
+            # Rolls back the delete: the row stays, to retry once the other job is done.
+            raise RetryRefused("an identical unique job is already queued")
 
 
 def forget(job_id: str) -> bool:

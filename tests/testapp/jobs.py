@@ -7,7 +7,7 @@ from typing import Any
 
 from celery.exceptions import SoftTimeLimitExceeded
 
-from fiction_kit.queue import Job
+from fiction_kit.queue import Job, ShouldBeUnique, ShouldBeUniqueUntilProcessing
 from fiction_kit.queue.middleware import JobMiddleware, RateLimited, WithoutOverlapping
 from fiction_kit.queue.models import FailedJob
 from tests.testapp.models import Author
@@ -280,3 +280,52 @@ class LimitedJob(Job):
 
     def handle(self) -> None:
         handled.append(("limited", self.value))
+
+
+class UniqueJob(ShouldBeUnique, Job):
+    """Unique per report id until it has been processed."""
+
+    def __init__(self, report_id: int, *, fail: bool = False, release: bool = False) -> None:
+        self.report_id = report_id
+        self.fail = fail
+        self.release_it = release
+
+    def unique_id(self) -> str | int:
+        return self.report_id
+
+    def handle(self) -> None:
+        handled.append(("unique", self.report_id))
+        if self.release_it:
+            self.release(0)
+        if self.fail:
+            raise JobFailedError("unique job broke")
+
+
+class OtherUniqueJob(UniqueJob):
+    """Same unique id as UniqueJob, different class."""
+
+
+class TimedUniqueJob(UniqueJob):
+    unique_for = 3600
+
+
+class ProcessingUniqueJob(ShouldBeUniqueUntilProcessing, Job):
+    """Unique until it starts: handle() can dispatch its own successor."""
+
+    def __init__(self, report_id: int) -> None:
+        self.report_id = report_id
+
+    def unique_id(self) -> str | int:
+        return self.report_id
+
+    def handle(self) -> None:
+        successor = ProcessingUniqueJob(self.report_id)
+        handled.append(("successor sent", successor.before_commit().dispatch()))
+
+
+class BadUniqueIdJob(ShouldBeUnique, Job):
+    def unique_id(self) -> str | int:
+        return 1.5  # type: ignore[return-value]  # invalid on purpose
+
+    def handle(self) -> None:
+        handled.append(("handle", "never"))

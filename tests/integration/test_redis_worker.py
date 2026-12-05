@@ -20,7 +20,15 @@ from fiction_kit.queue.models import FailedJob
 from fiction_kit.queue.payload import sign_job
 from fiction_kit.rate_limiting import Limit, RateLimiter
 from tests.testapp import jobs
-from tests.testapp.jobs import ATTEMPT, FailingJob, FlakyJob, LimitedJob, RecordJob, attempts
+from tests.testapp.jobs import (
+    ATTEMPT,
+    FailingJob,
+    FlakyJob,
+    LimitedJob,
+    RecordJob,
+    UniqueJob,
+    attempts,
+)
 
 REDIS_URL = os.environ.get("REDIS_URL", "")
 WAIT_SECONDS = 15.0
@@ -174,3 +182,21 @@ def test_a_rate_limited_job_is_released_then_run_by_a_real_worker(worker_app: Ce
     # Released until the window resets (1.5 s), plus Laravel's 3 s padding.
     wait_for_handled([("limited", "first"), ("limited", "second")])
     assert time.monotonic() - started >= rate_limiting.RELEASE_PADDING
+
+
+@pytest.mark.usefixtures("redis_cache")
+def test_a_unique_job_runs_once_and_frees_its_lock_on_a_real_worker(worker_app: Celery) -> None:
+    worker_app.control.cancel_consumer(QUEUE_NAME, reply=True)  # hold jobs on the broker
+
+    assert UniqueJob(7).dispatch() is True
+    assert UniqueJob(7).dispatch() is False
+    worker_app.control.add_consumer(QUEUE_NAME, reply=True)
+
+    wait_for_handled([("unique", 7)])
+    # The worker frees the lock right after the job finishes; dispatch() takes it, so poll
+    # with it once per try rather than through wait_until(), which re-checks its condition.
+    deadline = time.monotonic() + WAIT_SECONDS
+    while not UniqueJob(7).dispatch():
+        assert time.monotonic() < deadline, "the worker never freed the unique lock"
+        time.sleep(POLL_SECONDS)
+    wait_for_handled([("unique", 7), ("unique", 7)])

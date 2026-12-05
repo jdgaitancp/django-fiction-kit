@@ -8,6 +8,7 @@ from fiction_kit.queue import Job
 from fiction_kit.queue.payload import (
     PAYLOAD_PURPOSE,
     QueuedJob,
+    UniqueLock,
     peek_job_class,
     sign_job,
     unsign_job,
@@ -56,14 +57,23 @@ def test_models_are_refetched_not_copied(author: Author) -> None:
     assert restored.author.name == "Ada Lovelace"
 
 
-def test_payload_holds_the_class_path_attributes_and_deadline_only(author: Author) -> None:
+def test_payload_holds_the_class_path_attributes_deadline_and_lock_only(author: Author) -> None:
     payload = signing.unsign(sign_job(SendWelcome(author)), purpose=PAYLOAD_PURPOSE)
 
     assert payload == {
         "job": SEND_WELCOME,
         "data": {"author": author, "greeting": "Hello"},
         "retry_until": None,
+        "unique_lock": None,
     }
+
+
+def test_the_unique_lock_travels_signed_with_the_job(author: Author) -> None:
+    lock = UniqueLock(key="fiction:unique:abc", owner="owner-token")
+
+    queued = unsign_job(sign_job(SendWelcome(author), unique_lock=lock))
+
+    assert queued.unique_lock == lock
 
 
 def test_the_retry_deadline_travels_with_the_job(author: Author) -> None:
@@ -152,7 +162,7 @@ def test_non_string_tokens_are_rejected(token: object) -> None:
 
 def valid(**overrides: object) -> dict[str, object]:
     """A well-formed payload, with one part replaced by the test."""
-    return {"job": SEND_WELCOME, "data": {}, "retry_until": None, **overrides}
+    return {"job": SEND_WELCOME, "data": {}, "retry_until": None, "unique_lock": None, **overrides}
 
 
 KEYS_ERROR = "must have exactly the keys"
@@ -162,9 +172,28 @@ KEYS_ERROR = "must have exactly the keys"
     ("payload", "message"),
     [
         pytest.param([SEND_WELCOME, {}], KEYS_ERROR, id="not-a-dict"),
-        pytest.param({"job": SEND_WELCOME, "retry_until": None}, KEYS_ERROR, id="no-data"),
-        pytest.param({"data": {}, "retry_until": None}, KEYS_ERROR, id="no-job"),
-        pytest.param({"job": SEND_WELCOME, "data": {}}, KEYS_ERROR, id="no-retry-until"),
+        pytest.param(
+            {"job": SEND_WELCOME, "retry_until": None, "unique_lock": None},
+            KEYS_ERROR,
+            id="no-data",
+        ),
+        pytest.param(
+            {"data": {}, "retry_until": None, "unique_lock": None}, KEYS_ERROR, id="no-job"
+        ),
+        pytest.param(
+            {"job": SEND_WELCOME, "data": {}, "unique_lock": None}, KEYS_ERROR, id="no-retry-until"
+        ),
+        pytest.param(
+            {"job": SEND_WELCOME, "data": {}, "retry_until": None}, KEYS_ERROR, id="no-unique-lock"
+        ),
+        pytest.param(valid(unique_lock="k"), "unique_lock", id="lock-not-dict"),
+        pytest.param(valid(unique_lock={"key": "k"}), "unique_lock", id="lock-without-owner"),
+        pytest.param(
+            valid(unique_lock={"key": "k", "owner": 5}), "unique_lock", id="lock-owner-not-str"
+        ),
+        pytest.param(
+            valid(unique_lock={"key": "k", "owner": "o", "x": 1}), "unique_lock", id="lock-extra"
+        ),
         pytest.param(valid(extra=1), KEYS_ERROR, id="extra-key"),
         pytest.param(valid(job=7), "str class path", id="job-not-str"),
         pytest.param(valid(data=[]), "dict of attributes", id="data-not-dict"),

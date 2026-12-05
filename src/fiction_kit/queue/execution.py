@@ -16,9 +16,10 @@ from contextvars import ContextVar
 
 from django.utils import timezone
 
+from fiction_kit.queue import unique
 from fiction_kit.queue.failed import Origin, record_failure
 from fiction_kit.queue.jobs import Job, ReleaseRequested
-from fiction_kit.queue.payload import JOB_KIND, unsign_job
+from fiction_kit.queue.payload import JOB_KIND, UniqueLock, unsign_job
 from fiction_kit.serialization import InvalidPayload
 from fiction_kit.support.importing import class_path
 
@@ -82,6 +83,10 @@ def run(
     can't be verified or rebuilt is recorded as received and re-raised, running nothing.
     ``default_tries`` and ``default_timeout`` apply to jobs that don't set ``tries`` or
     ``timeout`` (``queue:work --tries`` / ``--timeout``).
+
+    A unique job's lock is freed once the job is done: it succeeded, was skipped by its
+    middleware, or failed for good (``ShouldBeUniqueUntilProcessing``: before it runs). It's
+    kept while the job waits for another attempt.
     """
     try:
         exception_count = _exception_count(exceptions)
@@ -89,11 +94,13 @@ def run(
     except Exception as exc:
         record_failure(origin, token, exc)
         raise
-    job, deadline = queued.job, queued.retry_until
+    job, deadline, lock = queued.job, queued.retry_until, queued.unique_lock
     if deadline is not None and timezone.now() >= deadline:
         passed = JobDeadlinePassed(f"{_label(job)} passed its retry_until() deadline.")
-        _fail(job, token, origin, passed)
+        _fail(job, lock, token, origin, passed)
         raise passed
+    if isinstance(job, unique.ShouldBeUniqueUntilProcessing):
+        unique.release(lock)
     time_limit = _attempt_time_limit.set(
         job.timeout if job.timeout is not None else default_timeout
     )
@@ -101,11 +108,12 @@ def run(
         _run_pipeline(job)
     except ReleaseRequested as release:
         if not allow_retry:
+            unique.release(lock)  # nowhere to go back to: the job is done
             raise JobReleased(
                 f"{_label(job)} was released, but it runs synchronously, so there's no queue "
                 "to put it back on."
             ) from None
-        _check_release(job, token, origin, release.delay, attempt, deadline, default_tries)
+        _check_release(job, lock, token, origin, release.delay, attempt, deadline, default_tries)
         raise RetryRequested(release.delay, None, exception_count) from None
     except Exception as exc:
         exception_count += 1
@@ -116,8 +124,10 @@ def run(
         )
         if countdown is not None:
             raise RetryRequested(countdown, exc, exception_count) from exc
-        _fail(job, token, origin, exc)
+        _fail(job, lock, token, origin, exc)
         raise
+    else:
+        unique.release(lock)
     finally:
         _attempt_time_limit.reset(time_limit)
 
@@ -150,6 +160,7 @@ def _run_pipeline(job: Job) -> None:
 
 def _check_release(
     job: Job,
+    lock: UniqueLock | None,
     token: object,
     origin: Origin,
     delay: float,
@@ -164,7 +175,7 @@ def _check_release(
         error = JobDeadlinePassed(f"{_label(job)} passed its retry_until() deadline.")
     else:
         return
-    _fail(job, token, origin, error)
+    _fail(job, lock, token, origin, error)
     # Not chained to ReleaseRequested: that's an internal signal, not part of the failure.
     raise error from None
 
@@ -215,9 +226,11 @@ def _backoff(backoff: int | Sequence[int], attempt: int) -> int:
     return backoff[min(attempt, len(backoff)) - 1]
 
 
-def _fail(job: Job, token: object, origin: Origin, exc: Exception) -> None:
-    """Record the failure, then call the job's ``failed()`` hook, like Laravel's worker."""
+def _fail(job: Job, lock: UniqueLock | None, token: object, origin: Origin, exc: Exception) -> None:
+    """Record the failure, free the job's unique lock, then call its ``failed()`` hook, like
+    Laravel's worker."""
     record_failure(origin, token, exc)
+    unique.release(lock)
     try:
         job.failed(exc)
     except Exception as hook_error:

@@ -6,6 +6,8 @@ Laravel sends a job when its ``PendingDispatch`` is destroyed, so options may fo
 
 import datetime
 import functools
+import logging
+from collections.abc import Callable
 from typing import Self
 
 from django.conf import settings
@@ -13,14 +15,16 @@ from django.db import transaction
 from django.utils import timezone
 
 from fiction_kit import conf
-from fiction_kit.queue import execution
+from fiction_kit.queue import execution, unique
 from fiction_kit.queue.celery_config import hard_time_limit
 from fiction_kit.queue.connections import SendOptions, get_connection
 from fiction_kit.queue.failed import Origin
 from fiction_kit.queue.jobs import Job, check_options
-from fiction_kit.queue.payload import JOB_KIND, sign_job
+from fiction_kit.queue.payload import JOB_KIND, UniqueLock, sign_job
 from fiction_kit.support.durations import duration_seconds
 from fiction_kit.support.importing import class_path
+
+logger = logging.getLogger(__name__)
 
 type Delay = int | float | datetime.timedelta | datetime.datetime
 
@@ -57,16 +61,20 @@ class PendingDispatch:
         self.job.after_commit = False
         return self
 
-    def dispatch(self) -> None:
-        """Send the job to its connection (or the default one).
+    def dispatch(self) -> bool:
+        """Send the job to its connection (or the default one). Returns ``False`` if it's a
+        unique job and an identical one is already queued, else ``True``.
 
         With ``after_commit`` (the default), the job is sent once the current transaction on
         the ``default`` database commits, and never if it rolls back. Outside a transaction it
         is sent immediately. Options, payload and connection are checked now either way, and
-        the job is captured as it is now.
+        the job is captured as it is now. A unique job's lock is taken when the job is sent,
+        so inside a transaction ``dispatch()`` returns ``True`` and a duplicate found at
+        commit is skipped (and logged).
         """
         job = self.job
-        token = _checked_token(job)
+        lock = unique.lock_for(job)
+        token = _checked_token(job, lock)
         connection = get_connection(job.connection)
         timeout = job.timeout
         send = functools.partial(
@@ -81,33 +89,56 @@ class PendingDispatch:
                 time_limit=None if timeout is None else hard_time_limit(timeout),
             ),
         )
-        if job.after_commit:
-            # Not robust: a send that fails after the commit raises, like Laravel, instead of
-            # only being logged while the job is lost.
-            transaction.on_commit(send)
-        else:
-            send()
+        send_once = functools.partial(_send, job, lock, send)
+        if not job.after_commit:
+            return send_once()
+        # on_commit runs the callback at once outside a transaction, so `sent` then holds the
+        # result; inside one, the job is only scheduled. Not robust: a send that fails after
+        # the commit raises, like Laravel, instead of only being logged while the job is lost.
+        sent: list[bool] = []
+        transaction.on_commit(lambda: sent.append(send_once()))
+        return sent[0] if sent else True
 
     def dispatch_sync(self) -> None:
         """Run the job now, in this process, whatever its connection. It goes through the
         same payload round trip as on a worker, so it behaves the same when queued. A failure
-        is recorded against the connection and queue the job would have been sent to."""
+        is recorded against the connection and queue the job would have been sent to. Like
+        Laravel's ``dispatchSync()``, it ignores uniqueness: no lock is checked or taken."""
         job = self.job
         token = _checked_token(job)
         config = conf.get_config().queue.connection(job.connection)
         execution.run(token, origin=Origin.for_connection(config, job.queue))
 
-    def dispatch_if(self, condition: bool) -> None:
-        if condition:
-            self.dispatch()
+    def dispatch_if(self, condition: bool) -> bool:
+        """``dispatch()`` if ``condition``; ``False`` if not sent."""
+        return self.dispatch() if condition else False
 
-    def dispatch_unless(self, condition: bool) -> None:
-        if not condition:
-            self.dispatch()
+    def dispatch_unless(self, condition: bool) -> bool:
+        """``dispatch()`` unless ``condition``; ``False`` if not sent."""
+        return False if condition else self.dispatch()
 
 
-def _checked_token(job: Job) -> str:
-    """Check the job's options, evaluate its ``retry_until()`` deadline now, and sign it."""
+def _send(job: Job, lock: UniqueLock | None, send: Callable[[], None]) -> bool:
+    """Take a unique job's lock, then send it; ``False`` if an identical job holds the lock.
+    A send that raises frees the lock, since no job will."""
+    unique_for = job.unique_for if isinstance(job, unique.ShouldBeUnique) else 0
+    if lock is not None and not unique.acquire(lock, unique_for):
+        logger.info(
+            "Skipped %s: an identical unique job is already queued.",
+            class_path(type(job), kind=JOB_KIND),
+        )
+        return False
+    try:
+        send()
+    except Exception:
+        unique.release(lock)
+        raise
+    return True
+
+
+def _checked_token(job: Job, lock: UniqueLock | None = None) -> str:
+    """Check the job's options, evaluate its ``retry_until()`` deadline now, and sign it
+    (with its unique lock, if any)."""
     check_options(job)
     deadline: object = job.retry_until()
     if deadline is not None:
@@ -117,7 +148,7 @@ def _checked_token(job: Job) -> str:
                 f"got {type(deadline).__name__}."
             )
         deadline = _aware(deadline, f"{type(job).__qualname__}.retry_until()")
-    return sign_job(job, retry_until=deadline)
+    return sign_job(job, retry_until=deadline, unique_lock=lock)
 
 
 def _aware(value: datetime.datetime, label: str) -> datetime.datetime:

@@ -33,6 +33,7 @@ Python. Use this page to find the Fiction Kit name for something you already kno
 | `queue:failed`, `queue:retry`, `queue:forget`, `queue:flush`, `queue:prune-failed` | Same names under `fiction`. `queue:retry` takes IDs, `all` and `--queue` (no `--range`: IDs are UUIDs). `queue:flush` asks first; `--force` skips it | Available |
 | `public function middleware()`, `$this->release(10)` | `def middleware(self)`, `self.release(10)` | Available |
 | `WithoutOverlapping`, `RateLimited`, `RateLimiter::for()` | `fiction_kit.queue.middleware.WithoutOverlapping`, `RateLimited`, `fiction_kit.rate_limiting.rate_limiter.define()` | Available |
+| `implements ShouldBeUnique`, `ShouldBeUniqueUntilProcessing`, `uniqueId()`, `$uniqueFor` | `class SyncReport(ShouldBeUnique, Job)`, `ShouldBeUniqueUntilProcessing`, `unique_id()`, `unique_for` | Available |
 | `Bus::chain([...])`, `Queue::fake()` | `Bus.chain([...])`, `Queue.fake()` | Planned, 0.1.0 |
 | `Mail::to($user)->queue(new OrderShipped($order))` | `Mail.to(user).queue(OrderShipped(order))` | Planned, 0.2.0 |
 | Markdown mailables | Markdown mail templates | Planned, 0.2.0 |
@@ -71,6 +72,10 @@ These are deliberate. They're documented here rather than hidden.
   default, where Laravel's never expire. Rate limit windows are aligned to the clock. An
   unknown rate limiter name fails the job instead of running it unlimited. `release()` on a
   synchronous job raises `JobReleased`.
+- **Unique jobs:** the lock is taken when the job is sent (at commit for `after_commit`
+  jobs), so a rollback never leaves it held; inside a transaction `dispatch()` can't know
+  yet and returns `True`. `dispatch()` returns whether the job was sent, where Laravel's
+  silently does nothing for a duplicate.
 - **Payloads:** they're signed JSON, never PHP-style serialized objects. Only the types listed
   in [Payloads and security](payloads.md) can be passed to a job.
 - **Command options:** Django's global options (`--settings`, `--verbosity`) go before the

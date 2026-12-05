@@ -90,17 +90,17 @@ class Job(ABC):
         # No after_commit() here: that name is the option. PendingDispatch has both.
         return self._pending().before_commit()
 
-    def dispatch(self) -> None:
-        self._pending().dispatch()
+    def dispatch(self) -> bool:
+        return self._pending().dispatch()
 
     def dispatch_sync(self) -> None:
         self._pending().dispatch_sync()
 
-    def dispatch_if(self, condition: bool) -> None:
-        self._pending().dispatch_if(condition)
+    def dispatch_if(self, condition: bool) -> bool:
+        return self._pending().dispatch_if(condition)
 
-    def dispatch_unless(self, condition: bool) -> None:
-        self._pending().dispatch_unless(condition)
+    def dispatch_unless(self, condition: bool) -> bool:
+        return self._pending().dispatch_unless(condition)
 
     def _pending(self) -> "PendingDispatch":
         # dispatch imports this module (through payload and connections), so import lazily.
@@ -131,6 +131,10 @@ def check_options(source: Job | type[Job]) -> None:
     _check_name(label("connection"), source.connection)
     if not isinstance(source.after_commit, bool):
         raise TypeError(f"{label('after_commit')} must be True or False.")
+    # ShouldBeUnique's option; read generically, since that mixin builds on this module.
+    unique_for = getattr(source, "unique_for", None)
+    if unique_for is not None:
+        check_int(label("unique_for"), unique_for, minimum=0)
 
 
 def _check_count(label: str, value: object, *, minimum: int) -> None:

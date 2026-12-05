@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from io import StringIO
 
 import pytest
+from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import override_settings
@@ -18,7 +19,7 @@ from fiction_kit.queue.payload import sign_job, unsign_job
 from fiction_kit.queue.tasks import RUN_JOB_TASK_NAME
 from tests.conftest import RECORDING_BROKER_URL, RecordingApp
 from tests.testapp import jobs
-from tests.testapp.jobs import DeadlineJob, FailingJob, RecordJob, SendWelcome
+from tests.testapp.jobs import DeadlineJob, FailingJob, RecordJob, SendWelcome, UniqueJob
 from tests.testapp.models import Author
 
 pytestmark = [pytest.mark.usefixtures("job_log"), pytest.mark.django_db]
@@ -241,6 +242,24 @@ def test_a_row_whose_connection_is_gone_is_refused(recording_app: RecordingApp) 
 
     assert "Unknown queue connection 'old-redis'" in errors
     assert recording_app.sent == []
+    assert list(FailedJob.objects.all()) == [row]
+
+
+def test_retry_refuses_a_unique_job_already_queued_again(recording_app: RecordingApp) -> None:
+    cache.clear()
+    # Tests here run inside a transaction: before_commit() sends (and locks) at once.
+    UniqueJob(7).before_commit().dispatch()
+    row = failed_row(UniqueJob(7))
+
+    try:
+        errors = retry_errors(str(row.pk))
+    finally:
+        cache.clear()
+
+    assert errors == (
+        f"Couldn't retry failed job {row.pk}: an identical unique job is already queued.\n"
+    )
+    assert len(recording_app.sent) == 1
     assert list(FailedJob.objects.all()) == [row]
 
 

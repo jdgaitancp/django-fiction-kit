@@ -172,7 +172,10 @@ Goal: Laravel's failure handling, uniqueness, chains and fakes. Release **0.1.0*
   - `Job.middleware()` (called on the worker) and `Job.release(delay)`. A release counts as an attempt (Laravel), not as an exception: `max_exceptions` now counts exceptions, passed between attempts as an unsigned, validated `run_job` kwarg. A last-attempt release fails with `MaxAttemptsExceeded`; a sync release raises `JobReleased`.
   - Django's `default` cache (must be shared). `WithoutOverlapping` locks hold an owner token and expire after the attempt's time limit plus grace (`queue:work --timeout` reaches `run_job`). `RateLimited` uses named limiters (`fiction_kit.rate_limiting`), aligned fixed windows and atomic `incr`. Unknown limiter names fail the job. Cache keys are hashed.
   - ThrottlesExceptions and Skip are left for later.
-- [ ] **S2-04** `ShouldBeUnique` / `ShouldBeUniqueUntilProcessing` with `unique_id()` and `unique_for`.
+- [x] **S2-04** `ShouldBeUnique` / `ShouldBeUniqueUntilProcessing` with `unique_id()` and `unique_for`.
+  - Mixins in `fiction_kit.queue`. `dispatch()`, `dispatch_if()` and `dispatch_unless()` return whether the job was sent.
+  - The lock is taken when the job is sent (at commit for `after_commit`): Django has no rollback hook, so this is what keeps a rollback from leaving a lock. Its key and owner token are signed into the payload (`unique_lock`); the worker frees it when the job is done, or before it runs for UntilProcessing. A failed send frees it. `unique_for = 0` never expires (Laravel).
+  - `dispatch_sync()` ignores uniqueness (Laravel). `queue:retry` refuses a duplicate. Owner-tokened cache locks are shared with `WithoutOverlapping` (`support/cache_locks.py`).
 - [ ] **S2-05** `Bus.chain([...])`: the next job is dispatched only after the previous one succeeds, with a `.catch()` callback.
 - [ ] **S2-06** `Queue.fake()` with `assert_pushed`, `assert_pushed_on`, `assert_pushed_times`, `assert_not_pushed`, `assert_nothing_pushed` and `assert_chained`.
 - [ ] **S2-07** CI service for RabbitMQ (Redis arrives in Sprint 1). Integration tests run against both brokers. *(needs local RabbitMQ approval)*

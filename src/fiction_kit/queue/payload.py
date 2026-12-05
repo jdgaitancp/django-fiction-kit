@@ -1,10 +1,10 @@
 """Turn a ``Job`` into a signed token for the broker, and back.
 
 The payload is ``{"job": "module:Qualname", "data": <instance attributes>, "retry_until":
-<deadline or None>}``, encoded by ``fiction_kit.serialization`` and signed for the ``"queue"``
-purpose. The worker rebuilds the job with ``__new__`` and restores its attributes, so
-``__init__`` doesn't run twice. The deadline is signed too, so it can't be extended on the
-broker.
+<deadline or None>, "unique_lock": <{"key", "owner"} or None>}``, encoded by
+``fiction_kit.serialization`` and signed for the ``"queue"`` purpose. The worker rebuilds the
+job with ``__new__`` and restores its attributes, so ``__init__`` doesn't run twice. The
+deadline and the unique lock are signed too, so they can't be changed on the broker.
 """
 
 import datetime
@@ -20,21 +20,38 @@ PAYLOAD_PURPOSE = "queue"
 JOB_KEY = "job"
 DATA_KEY = "data"
 RETRY_UNTIL_KEY = "retry_until"
-PAYLOAD_KEYS = frozenset({JOB_KEY, DATA_KEY, RETRY_UNTIL_KEY})
+UNIQUE_LOCK_KEY = "unique_lock"
+PAYLOAD_KEYS = frozenset({JOB_KEY, DATA_KEY, RETRY_UNTIL_KEY, UNIQUE_LOCK_KEY})
+LOCK_FIELDS = frozenset({"key", "owner"})
 JOB_KIND = "Job"
 
 
 @dataclass(frozen=True, slots=True)
+class UniqueLock:
+    """A unique job's lock: its cache key, and the token proving which dispatch holds it."""
+
+    key: str
+    owner: str
+
+
+@dataclass(frozen=True, slots=True)
 class QueuedJob:
-    """A job rebuilt from its token, with the deadline computed when it was dispatched."""
+    """A job rebuilt from its token, with the deadline computed when it was dispatched and,
+    for a unique job, the lock the worker frees when it's done."""
 
     job: Job
     retry_until: datetime.datetime | None
+    unique_lock: UniqueLock | None = None
 
 
-def sign_job(job: Job, *, retry_until: datetime.datetime | None = None) -> str:
-    """Return ``job`` (and its retry deadline) as a signed token. Raises ``TypeError`` if the
-    job class isn't importable or an attribute can't be serialized."""
+def sign_job(
+    job: Job,
+    *,
+    retry_until: datetime.datetime | None = None,
+    unique_lock: UniqueLock | None = None,
+) -> str:
+    """Return ``job`` (with its retry deadline and unique lock) as a signed token. Raises
+    ``TypeError`` if the job class isn't importable or an attribute can't be serialized."""
     if not isinstance(job, Job):
         raise TypeError(f"Only Job instances can be queued, got {type(job).__name__}.")
     data = dict(vars(job))
@@ -48,6 +65,9 @@ def sign_job(job: Job, *, retry_until: datetime.datetime | None = None) -> str:
         JOB_KEY: class_path(type(job), kind=JOB_KIND),
         DATA_KEY: data,
         RETRY_UNTIL_KEY: retry_until,
+        UNIQUE_LOCK_KEY: (
+            None if unique_lock is None else {"key": unique_lock.key, "owner": unique_lock.owner}
+        ),
     }
     return signing.sign(payload, purpose=PAYLOAD_PURPOSE)
 
@@ -69,6 +89,7 @@ def unsign_job(token: object) -> QueuedJob:
         raise InvalidPayload("Job payload needs a str class path and a dict of attributes.")
     if retry_until is not None and not isinstance(retry_until, datetime.datetime):
         raise InvalidPayload("Job payload's retry_until must be a datetime or null.")
+    unique_lock = _unique_lock(payload[UNIQUE_LOCK_KEY])
     try:
         # mypy forbids abstract classes as type[T] arguments in case they're instantiated;
         # import_class only uses Job for an issubclass() check, so the ignore is safe.
@@ -80,7 +101,19 @@ def unsign_job(token: object) -> QueuedJob:
     except TypeError:
         raise InvalidPayload(f"Job {path} is abstract and can't be run.") from None
     job.__dict__.update(data)
-    return QueuedJob(job=job, retry_until=retry_until)
+    return QueuedJob(job=job, retry_until=retry_until, unique_lock=unique_lock)
+
+
+def _unique_lock(value: object) -> UniqueLock | None:
+    if value is None:
+        return None
+    if (
+        not isinstance(value, dict)
+        or value.keys() != LOCK_FIELDS
+        or not all(isinstance(value[field], str) for field in LOCK_FIELDS)
+    ):
+        raise InvalidPayload("Job payload's unique_lock must be null or a str key and owner.")
+    return UniqueLock(key=value["key"], owner=value["owner"])
 
 
 def peek_job_class(token: str) -> str | None:

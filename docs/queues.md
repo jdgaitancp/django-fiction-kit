@@ -1,9 +1,9 @@
 # Queues
 
 > **In progress for 0.1.0** (Sprints 1–2 in the [build plan](PLAN.md)). Jobs, dispatching
-> (including after-commit), retries, timeouts, connections, the Celery setup and `queue:work`
-> failed jobs (table and commands) and job middleware exist. Unique jobs, chains and fakes come
-> later in Sprint 2.
+> (including after-commit), retries, timeouts, connections, the Celery setup, `queue:work`,
+> failed jobs (table and commands), job middleware and unique jobs exist. Chains and fakes
+> come later in Sprint 2.
 
 ## Setting up Celery
 
@@ -168,8 +168,8 @@ ProcessPodcast(podcast).dispatch_sync()
 | `on_connection(name)` | Sets `job.connection`. An unknown name raises `ValueError` at dispatch. |
 | `delay(delay)` | Runs the job no sooner than `delay`: seconds, a `timedelta`, or a `datetime`. |
 | `before_commit()` / `after_commit()` | Sets `job.after_commit`. `Job` has only `before_commit()`, because `after_commit` is the option's name. Both work after any other option. |
-| `dispatch()` | Sends the job to its connection, or the default one. |
-| `dispatch_if(condition)` / `dispatch_unless(condition)` | Dispatches only when `condition` is true / false. |
+| `dispatch()` | Sends the job to its connection, or the default one. Returns `False` if it's a [unique job](#unique-jobs) already queued, else `True`. |
+| `dispatch_if(condition)` / `dispatch_unless(condition)` | Dispatches only when `condition` is true / false. Returns what `dispatch()` returns, or `False` if it didn't dispatch. |
 | `dispatch_sync()` | Runs the job now, in this process, whatever its connection. |
 
 Unlike Laravel, `dispatch()` must come **last**: Laravel sends a job when its
@@ -441,8 +441,57 @@ CACHES = {
 Django's default `LocMemCache` lives inside one process, so with it two workers can overlap
 and each counts its own rate limit.
 
+## Unique jobs
+
+Mix `ShouldBeUnique` into a job to keep at most one of it queued or running per
+`unique_id()`, like Laravel:
+
+```python
+from fiction_kit.queue import Job, ShouldBeUnique
+
+
+class UpdateSearchIndex(ShouldBeUnique, Job):
+    unique_for = 3600  # seconds; 0 (the default) means the lock never expires
+
+    def __init__(self, product: Product) -> None:
+        self.product = product
+
+    def unique_id(self) -> str | int:
+        return self.product.pk
+
+    def handle(self) -> None: ...
+
+
+UpdateSearchIndex(product).dispatch()  # True: sent
+UpdateSearchIndex(product).dispatch()  # False: an identical job is already queued
+```
+
+- Two jobs are identical when they have the same class and `unique_id()`. The default
+  `unique_id()` is `""`, so without one the class itself is unique.
+- The lock lives in Django's `default` cache, which [must be shared](#the-cache) by every
+  process that dispatches or runs jobs.
+- **When it's taken:** when the job is actually sent. With `after_commit` (the default)
+  that's at commit, so a rolled-back transaction never leaves a lock behind. Inside a
+  transaction, `dispatch()` therefore returns `True` ("scheduled"), and a duplicate found at
+  commit is skipped and logged at INFO on `fiction_kit.queue`. Outside a transaction, or with
+  `before_commit()`, `dispatch()` knows at once. (Laravel takes the lock at dispatch, so a
+  rollback there leaves it held.)
+- **When it's freed:** once the job is done: it succeeded, its middleware skipped it, or it
+  failed for good. It's kept while the job waits for a retry or after a release. If sending
+  fails, the lock is freed at once.
+- `ShouldBeUniqueUntilProcessing` frees the lock just before the job runs, so another one can
+  be queued while it's processing.
+- `unique_for` makes the lock expire even if the job never finishes. Set it: with the default
+  of 0, a job lost without finishing (for example, purged from the broker) keeps its lock
+  until you clear the cache. A worker crash isn't such a case: the job is redelivered and
+  frees the lock when it finishes.
+- Only the dispatch that took a lock frees it: its key and a random owner token are signed
+  into the payload. If a lock expired and another job took it, the old job leaves it alone.
+- `dispatch_sync()` ignores uniqueness, like Laravel's `dispatchSync()`.
+- `queue:retry` refuses to retry a unique job while an identical one is queued; the row is
+  kept, to retry later.
+
 ## Coming next
 
-Unique jobs,
 `Bus.chain()` and `Queue.fake()`. See [Coming from Laravel](coming-from-laravel.md) for the
 planned API shape.

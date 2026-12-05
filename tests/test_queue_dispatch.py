@@ -236,7 +236,12 @@ def test_payload_never_contains_dispatch_only_state() -> None:
 
     payload = unsign(sign_job(job), purpose=PAYLOAD_PURPOSE)
 
-    assert payload == {"job": RECORD_JOB_PATH, "data": {"value": "x"}, "retry_until": None}
+    assert payload == {
+        "job": RECORD_JOB_PATH,
+        "data": {"value": "x"},
+        "retry_until": None,
+        "unique_lock": None,
+    }
 
 
 @broker_settings
