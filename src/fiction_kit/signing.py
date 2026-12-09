@@ -33,12 +33,16 @@ def sign(value: object, *, purpose: str) -> str:
 def unsign(token: str, *, purpose: str) -> object:
     """Verify ``token`` and decode its payload. The signature is checked before any
     decoding, so a forged payload never reaches the decoder."""
-    signer = _signer(purpose)
+    return serialization.loads(verify(token, purpose=purpose))
+
+
+def verify(token: str, *, purpose: str) -> str:
+    """Verify ``token`` and return its payload as raw JSON, without decoding it: no models
+    are fetched and no modules imported. Raises ``InvalidSignature``."""
     try:
-        payload = signer.unsign(token)
+        return _signer(purpose).unsign(token)
     except signing.BadSignature:
         raise InvalidSignature("Payload signature is invalid.") from None
-    return serialization.loads(payload)
 
 
 def _signer(purpose: str) -> signing.Signer:

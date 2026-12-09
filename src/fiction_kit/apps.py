@@ -11,3 +11,7 @@ class FictionKitConfig(AppConfig):
         from fiction_kit.conf import get_config
 
         get_config()
+
+        # Register run_job wherever Django runs. Celery's autodiscover_tasks() only looks
+        # for <app>.tasks, and a worker that can't find the task drops every job.
+        import fiction_kit.queue.tasks  # noqa: F401

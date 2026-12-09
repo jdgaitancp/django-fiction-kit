@@ -28,13 +28,14 @@ Each one is added **in the sprint that first uses it**, not before.
 | Package | Used for | Install | Sprint |
 |---|---|---|---|
 | `celery` | Queue engine, Beat | core | 1 |
-| `redis` | Redis broker and cache locks | extra `[redis]` | 1 |
+| `redis` | Redis broker and cache locks (via `celery[redis]`, so kombu's version bounds apply) | extra `[redis]` | 1 |
 | `croniter` | Validate `.cron()` expressions, next-run times in `schedule:list` | core | 7 |
 | `markdown` | Markdown mail | extra `[mail]` | 4 |
 | `css-inline` | Inline CSS in HTML mail | extra `[mail]` | 4 |
 | `pusher` | Pusher-protocol broadcast driver | extra `[pusher]` | 8 |
 | `psycopg[binary]` | Run tests against PostgreSQL | dev | 0 |
 | `pre-commit` | Git hooks adapted from the Django template | dev | 0 |
+| `celery-types` | Type stubs so mypy strict covers Celery | dev | 1 |
 
 RabbitMQ needs no extra Python package (Celery's `kombu`/`amqp` already support it).
 
@@ -44,8 +45,6 @@ Ask before adding them. Each row says which sprint needs it.
 
 | Package / tool | Why | Sprint |
 |---|---|---|
-| `celery-types` (dev) | Type stubs so mypy strict covers Celery | 1 |
-| `pytest-celery` or own fixture (dev) | Start a real worker in integration tests | 2 |
 | `time-machine` (dev) | Freeze time in scheduler tests | 7 |
 | Local RabbitMQ install | Run broker tests locally (Redis is already installed) | 2 |
 | Local Soketi or Laravel Reverb | End-to-end broadcasting test | 9 |
@@ -125,34 +124,61 @@ Goal: the shared core that every feature depends on.
 ### Sprint 1: Queues, core
 Goal: dispatch a Laravel-style job and have a Celery worker run it.
 
-- [ ] **S1-01** Add `celery` (core) and `redis` (extra). Write a Celery integration spike, recorded in `docs/adr/0001-celery-integration.md`:
+- [x] **S1-01** Add `celery` (core) and `redis` (extra). Write a Celery integration spike, recorded in `docs/adr/0001-celery-integration.md`:
   - Every job runs through one generic task, `fiction_kit.run_job`, that receives the signed JSON payload.
   - Celery is forced to `task_serializer="json"` and `accept_content=["json"]`.
-- [ ] **S1-02** `Job` base class:
-  - Methods: `handle()`, `failed(exc)`.
-  - Attributes: `tries`, `backoff` (int or list), `timeout`, `retry_until`, `max_exceptions`, `queue`, `connection`, `after_commit`.
-- [ ] **S1-03** `PendingDispatch`: `Job(...).dispatch()`, `.on_queue()`, `.on_connection()`, `.delay(seconds|timedelta|datetime)`, `.after_commit()` / `.before_commit()`, `dispatch_sync()`, `dispatch_if()` / `dispatch_unless()`.
-- [ ] **S1-04** `after_commit` is on by default (`transaction.on_commit`). Tests cover rollback, meaning the job is never sent.
-- [ ] **S1-05** Connections: map `FICTION["queue"]["connections"]` to brokers (`redis`, `rabbitmq`, `sync`), plus a helper that configures the project's own Celery app.
-- [ ] **S1-06** Retry and timeout mapping:
-  - `tries` and `backoff` map to Celery retries and countdown.
-  - `timeout` maps to `soft_time_limit` / `time_limit`.
-  - `retry_until` maps to `expires`.
-- [ ] **S1-07** `fiction queue:work`: wraps `celery worker` and translates Laravel flags (`--queue`, `--concurrency`, `--timeout`, `--tries`, `--max-jobs`). Each flag Celery can't honour is documented.
-- [ ] **S1-08** `make:job` stub generator.
+  - `run_job` returns nothing (no payload in the result backend) and uses late acks. `ready()` registers it.
+- [x] **S1-02** `Job` base class:
+  - Methods: `handle()`, `failed(exc)`, `retry_until()` (a method returning `datetime | None`, like Laravel's `retryUntil()`).
+  - Attributes: `tries`, `backoff` (int or list), `timeout`, `max_exceptions`, `queue`, `connection`, `after_commit`. `tries` and `timeout` default to `None`, meaning the worker's `--tries` / `--timeout`.
+  - Options are checked when a subclass is defined. The payload is the class path plus the instance `__dict__`, and the worker rebuilds the job without calling `__init__`.
+Order: S1-05 is done before S1-03 and S1-04, because dispatch needs connections to send to.
+
+- [x] **S1-03** `PendingDispatch`: options first, `dispatch()` last (Python has no reliable destructor to send on, unlike Laravel): `Job(...).on_queue("audio").delay(60).dispatch()`. Also `.on_connection()`, `.delay(seconds|timedelta|datetime)`, `.after_commit()` / `.before_commit()`, `dispatch_sync()`, `dispatch_if()` / `dispatch_unless()`.
+  - `Job` has `before_commit()` only (`after_commit` is the option); `PendingDispatch` has both. `dispatch_sync()` goes through the signed payload like a worker.
+  - Celery's `shadow` shows the job class in monitoring. Attributes that hide `Job` methods are rejected.
+- [x] **S1-04** `after_commit` is on by default (`transaction.on_commit`). Tests cover rollback, meaning the job is never sent.
+  - Checked and signed at `dispatch()`, sent at commit. Not `robust`: a send failure after commit raises, like Laravel. Uses the `default` database.
+- [x] **S1-05** Connections: map `FICTION["queue"]["connections"]` to brokers (`redis`, `rabbitmq`, `sync`), plus a helper that configures the project's own Celery app.
+  - Typed `QueueConfig` schema. No `queue` section means one `sync` connection. Redis `retry_after` maps to `visibility_timeout`, default 3600.
+  - `get_connection(name)` returns a broker or sync connection. `configure_celery(app)` forces JSON and points the app at the default broker.
+  - Real-worker test on Redis via `start_worker`, run in CI against a digest-pinned `redis:8.12.0` service (skipped locally without `REDIS_URL`).
+- [x] **S1-06** Retry and timeout mapping:
+  - `tries` and `backoff` map to Celery retries and countdown. Fiction Kit counts attempts (`max_retries=None`); `max_exceptions` caps them.
+  - `timeout` maps to `soft_time_limit = timeout` / `time_limit = timeout + 5`.
+  - `retry_until()` is **not** Celery `expires` (that drops jobs silently): it's signed into the payload and enforced in `run_job`, calling `failed()`. A deadline overrides `tries`, as in Laravel.
+- [x] **S1-07** `fiction queue:work`: wraps `celery worker` and translates Laravel flags (`--queue`, `--concurrency`, `--timeout`, `--tries`, `--max-jobs`). Each flag Celery can't honour is documented.
+  - The app comes from `FICTION["queue"]["celery_app"]`. `--timeout` defaults to 60 like Laravel; `--tries` reaches `run_job` through the `fiction_default_tries` app setting. End-to-end test runs the command in a subprocess against Redis.
+- [x] **S1-08** `make:job` stub generator.
+  - `make:job Name --app=<label>` writes `<app>/jobs/<snake_name>.py` from a packaged stub (`fiction_kit/stubs/job.py-tpl`). PascalCase names only, `--app` required, no overwrite without `--force`, refuses to shadow an existing `jobs.py`. The writer (`support/stubs.py`) is reusable by the other `make:*` commands.
+
+Worker integration tests use Celery's own `celery.contrib.testing.worker.start_worker` (no extra dependency).
+A digest-pinned Redis service joins CI in Sprint 1. RabbitMQ follows in S2-07.
 
 **Done when:** a job dispatched in a test is run by a real worker on Redis, with retries and backoff following the configured timing.
 
 ### Sprint 2: Queues, reliability and testing
 Goal: Laravel's failure handling, uniqueness, chains and fakes. Release **0.1.0**.
 
-- [ ] **S2-01** `fiction_failed_jobs` model and migration: UUID, connection, queue, payload, exception, failed_at. Rows are written when retries are exhausted, then `Job.failed()` is called.
-- [ ] **S2-02** `queue:failed`, `queue:retry <id|all>`, `queue:forget <id>`, `queue:flush`, `queue:prune-failed --hours`.
-- [ ] **S2-03** Job middleware pipeline, with `WithoutOverlapping` and `RateLimited` (backed by cache locks and counters).
-- [ ] **S2-04** `ShouldBeUnique` / `ShouldBeUniqueUntilProcessing` with `unique_id()` and `unique_for`.
+- [x] **S2-01** `fiction_failed_jobs` model and migration: UUID, connection, queue, payload, exception, failed_at. Rows are written when retries are exhausted, then `Job.failed()` is called.
+  - `payload` is the signed token as received, so `queue:retry` can resend it. It may hold personal data: never logged or printed. `exception` is class, message and traceback.
+  - Recorded: worker jobs out of attempts or past their deadline, sync jobs (including `dispatch_sync()`), and forged or unrunnable messages (stored as received, not retryable). The row is written in a savepoint. A write error is logged and doesn't hide the job's error.
+  - The connection comes from the app (`configure_celery()` / `queue:work`), the queue from the delivery info. `FICTION["queue"]["failed"]["driver"]` is `database` (default) or `null`.
+- [x] **S2-02** `queue:failed`, `queue:retry <id|all>`, `queue:forget <id>`, `queue:flush`, `queue:prune-failed --hours`.
+  - Logic in `fiction_kit.queue.failed_jobs`; commands only parse and print. `queue:failed` reads the job class from verified tokens without decoding (`signing.verify`, `payload.peek_job_class`) and never prints payloads.
+  - `queue:retry` takes IDs, `all` and `--queue` (no `--range`). It re-dispatches the rebuilt job (fresh `retry_until()`, attempts reset) and deletes the row in one transaction, so a failed send or a failing sync job keeps the original row. Forged or unrunnable rows and gone connections are refused. Errors while sending print only their class.
+  - `queue:flush` needs a `y` (no terminal means no), or `--force`. `queue:prune-failed --hours` defaults to 24.
+- [x] **S2-03** Job middleware pipeline, with `WithoutOverlapping` and `RateLimited` (backed by cache locks and counters).
+  - `Job.middleware()` (called on the worker) and `Job.release(delay)`. A release counts as an attempt (Laravel), not as an exception: `max_exceptions` now counts exceptions, passed between attempts as an unsigned, validated `run_job` kwarg. A last-attempt release fails with `MaxAttemptsExceeded`; a sync release raises `JobReleased`.
+  - Django's `default` cache (must be shared). `WithoutOverlapping` locks hold an owner token and expire after the attempt's time limit plus grace (`queue:work --timeout` reaches `run_job`). `RateLimited` uses named limiters (`fiction_kit.rate_limiting`), aligned fixed windows and atomic `incr`. Unknown limiter names fail the job. Cache keys are hashed.
+  - ThrottlesExceptions and Skip are left for later.
+- [x] **S2-04** `ShouldBeUnique` / `ShouldBeUniqueUntilProcessing` with `unique_id()` and `unique_for`.
+  - Mixins in `fiction_kit.queue`. `dispatch()`, `dispatch_if()` and `dispatch_unless()` return whether the job was sent.
+  - The lock is taken when the job is sent (at commit for `after_commit`): Django has no rollback hook, so this is what keeps a rollback from leaving a lock. Its key and owner token are signed into the payload (`unique_lock`); the worker frees it when the job is done, or before it runs for UntilProcessing. A failed send frees it. `unique_for = 0` never expires (Laravel).
+  - `dispatch_sync()` ignores uniqueness (Laravel). `queue:retry` refuses a duplicate. Owner-tokened cache locks are shared with `WithoutOverlapping` (`support/cache_locks.py`).
 - [ ] **S2-05** `Bus.chain([...])`: the next job is dispatched only after the previous one succeeds, with a `.catch()` callback.
 - [ ] **S2-06** `Queue.fake()` with `assert_pushed`, `assert_pushed_on`, `assert_pushed_times`, `assert_not_pushed`, `assert_nothing_pushed` and `assert_chained`.
-- [ ] **S2-07** CI services for Redis and RabbitMQ. Integration tests run against both brokers. *(needs worker-fixture and local RabbitMQ approval)*
+- [ ] **S2-07** CI service for RabbitMQ (Redis arrives in Sprint 1). Integration tests run against both brokers. *(needs local RabbitMQ approval)*
 - [ ] **S2-08** Queue docs page, CHANGELOG, tag `v0.1.0`.
 
 **Done when:** failed jobs are recorded and retryable on both brokers, and fakes cover every dispatch path.

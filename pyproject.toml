@@ -22,7 +22,15 @@ classifiers = [
 ]
 # Supported: Django 5.2 LTS and the 6.x lines tested in CI. Widen the upper bound only
 # after adding the new release to the CI matrix.
-dependencies = ["django>=5.2,<6.2"]
+dependencies = [
+    "celery>=5.7,<6",
+    "django>=5.2,<6.2",
+]
+
+[project.optional-dependencies]
+redis = [
+    "celery[redis]>=5.7,<6",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.12,<0.14.0"]
@@ -58,6 +66,9 @@ addopts = "--cov=fiction_kit --cov-report=term-missing --cov-fail-under=90 -q"
 
 [dependency-groups]
 dev = [
+    "celery-types>=0.26.0",
+    # The redis extra, so tests can reach a real Redis broker.
+    "django-fiction-kit[redis]",
     "django-stubs[compatible-mypy]>=6.1.2",
     "mypy>=2.4.1",
     "pip-audit>=2.10.1",

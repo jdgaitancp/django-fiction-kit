@@ -22,8 +22,18 @@ Python. Use this page to find the Fiction Kit name for something you already kno
 | `SerializesModels` | Models stored by reference and re-fetched (see [Payloads](payloads.md)) | Available |
 | Serialized job payloads | Signed JSON payloads (`fiction_kit.signing`) | Available |
 | `ShouldBeEncrypted` | No equivalent yet: payloads are signed (tamper-proof) but **not encrypted** | Not planned for 1.0 |
-| `ProcessPodcast::dispatch($podcast)->onQueue('audio')` | `ProcessPodcast(podcast).dispatch().on_queue("audio")` | Planned, 0.1.0 |
-| `php artisan queue:work`, `queue:failed`, `queue:retry` | `fiction queue:work`, `queue:failed`, `queue:retry` | Planned, 0.1.0 |
+| `ProcessPodcast::dispatch($podcast)->onQueue('audio')` | `ProcessPodcast(podcast).on_queue("audio").dispatch()` | Available |
+| `dispatchSync()`, `dispatchIf()`, `->delay()`, `->onConnection()` | `dispatch_sync()`, `dispatch_if()`, `.delay()`, `.on_connection()` | Available |
+| `$tries`, `$backoff`, `$timeout`, `$maxExceptions`, `retryUntil()` | `tries`, `backoff`, `timeout`, `max_exceptions`, `retry_until()` | Available |
+| `->afterCommit()`, `->beforeCommit()`, `$afterCommit` | `.after_commit()`, `.before_commit()`, `after_commit = False`. On by default | Available |
+| `config/queue.php` connections | `FICTION["queue"]["connections"]` (`redis`, `rabbitmq`, `sync`) | Available |
+| `php artisan queue:work` | `fiction queue:work` | Available |
+| `php artisan make:job ProcessPodcast` | `fiction make:job ProcessPodcast --app=podcasts` | Available |
+| `failed_jobs` table, `queue.failed.driver` | `fiction_failed_jobs` table, `FICTION["queue"]["failed"]["driver"]` (`database`, `null`) | Available |
+| `queue:failed`, `queue:retry`, `queue:forget`, `queue:flush`, `queue:prune-failed` | Same names under `fiction`. `queue:retry` takes IDs, `all` and `--queue` (no `--range`: IDs are UUIDs). `queue:flush` asks first; `--force` skips it | Available |
+| `public function middleware()`, `$this->release(10)` | `def middleware(self)`, `self.release(10)` | Available |
+| `WithoutOverlapping`, `RateLimited`, `RateLimiter::for()` | `fiction_kit.queue.middleware.WithoutOverlapping`, `RateLimited`, `fiction_kit.rate_limiting.rate_limiter.define()` | Available |
+| `implements ShouldBeUnique`, `ShouldBeUniqueUntilProcessing`, `uniqueId()`, `$uniqueFor` | `class SyncReport(ShouldBeUnique, Job)`, `ShouldBeUniqueUntilProcessing`, `unique_id()`, `unique_for` | Available |
 | `Bus::chain([...])`, `Queue::fake()` | `Bus.chain([...])`, `Queue.fake()` | Planned, 0.1.0 |
 | `Mail::to($user)->queue(new OrderShipped($order))` | `Mail.to(user).queue(OrderShipped(order))` | Planned, 0.2.0 |
 | Markdown mailables | Markdown mail templates | Planned, 0.2.0 |
@@ -47,6 +57,25 @@ These are deliberate. They're documented here rather than hidden.
   guarantee. Scheduled callables must be importable dotted paths, not closures.
 - **Broadcasting:** the client side uses `laravel-echo` with its Pusher connector, against
   Pusher, Soketi, Laravel Reverb or Ably. Django Channels isn't supported in 1.0.
+- **Dispatching:** `dispatch()` is the last call in the chain, after the options:
+  `Job(...).on_queue("audio").dispatch()`. Laravel sends the job when its `PendingDispatch` is
+  destroyed, so options can follow `dispatch()`. Python has no reliable equivalent.
+- **`retry_after`:** defaults to 3600 seconds (Celery's `visibility_timeout`), not Laravel's 90.
+  Celery only acknowledges a job once it finishes, so Redis would deliver any job still running
+  or delayed past `retry_after` a second time.
+- **Timeouts:** a job's `timeout` raises `SoftTimeLimitExceeded` inside `handle()`, so
+  `failed()` still runs; the process is killed only 5 seconds later. Laravel kills the worker
+  at the timeout.
+- **Redelivered jobs:** a job redelivered after a worker crash keeps its attempt count.
+  Laravel counts each delivery as an attempt.
+- **Job middleware:** `WithoutOverlapping` locks expire with the attempt's time limit by
+  default, where Laravel's never expire. Rate limit windows are aligned to the clock. An
+  unknown rate limiter name fails the job instead of running it unlimited. `release()` on a
+  synchronous job raises `JobReleased`.
+- **Unique jobs:** the lock is taken when the job is sent (at commit for `after_commit`
+  jobs), so a rollback never leaves it held; inside a transaction `dispatch()` can't know
+  yet and returns `True`. `dispatch()` returns whether the job was sent, where Laravel's
+  silently does nothing for a duplicate.
 - **Payloads:** they're signed JSON, never PHP-style serialized objects. Only the types listed
   in [Payloads and security](payloads.md) can be passed to a job.
 - **Command options:** Django's global options (`--settings`, `--verbosity`) go before the

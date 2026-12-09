@@ -1,32 +1,35 @@
 """Validated, cached access to the ``FICTION`` Django setting.
 
-Sprint 0 validates only the top-level shape. Each feature sprint replaces its section's
-``Mapping`` with a typed dataclass that holds its own schema and defaults.
+Each feature sprint replaces its section's ``Mapping`` with a typed dataclass that holds its
+own schema and defaults. ``queue`` has one (``fiction_kit.queue.config``); the other sections
+are still validated as plain dicts.
 """
 
 import copy
-import difflib
 import functools
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
 from django.conf import settings
-from django.core.exceptions import ImproperlyConfigured
 from django.core.signals import setting_changed
 from django.dispatch import receiver
+
+from fiction_kit.queue.config import QueueConfig, parse_queue_config
+from fiction_kit.support.config import expect_dict, reject_unknown_keys
 
 SETTING_NAME = "FICTION"
 SECTION_NAMES = ("broadcast", "mail", "queue", "schedule")
 
-type Section = Mapping[str, object]
+# Keys aren't checked until a section gets its own schema, so they may be any type.
+type Section = Mapping[object, object]
 
 
 @dataclass(frozen=True, slots=True)
 class FictionConfig:
     broadcast: Section
     mail: Section
-    queue: Section
+    queue: QueueConfig
     schedule: Section
 
 
@@ -36,31 +39,20 @@ def get_config() -> FictionConfig:
 
     Error messages name keys and types only: values may hold passwords and API keys.
     """
-    raw: object = getattr(settings, SETTING_NAME, {})
-    if not isinstance(raw, dict):
-        raise ImproperlyConfigured(f"{SETTING_NAME} must be a dict, got {type(raw).__name__}.")
-    for key in raw:
-        if key not in SECTION_NAMES:
-            raise ImproperlyConfigured(_unknown_key_message(key))
-    # Deep copy so later changes to the settings dict can't alter the cached config.
-    return FictionConfig(**{name: _section(name, raw.get(name, {})) for name in SECTION_NAMES})
+    raw = expect_dict(getattr(settings, SETTING_NAME, {}), SETTING_NAME)
+    reject_unknown_keys(raw, SECTION_NAMES, SETTING_NAME)
+    return FictionConfig(
+        broadcast=_section("broadcast", raw.get("broadcast", {})),
+        mail=_section("mail", raw.get("mail", {})),
+        queue=parse_queue_config(raw.get("queue", {})),
+        schedule=_section("schedule", raw.get("schedule", {})),
+    )
 
 
 def _section(name: str, value: object) -> Section:
-    if not isinstance(value, dict):
-        raise ImproperlyConfigured(
-            f"{SETTING_NAME}[{name!r}] must be a dict, got {type(value).__name__}."
-        )
-    return MappingProxyType(copy.deepcopy(value))
-
-
-def _unknown_key_message(key: object) -> str:
-    message = f"Unknown key {key!r} in {SETTING_NAME}."
-    if isinstance(key, str):
-        suggestions = difflib.get_close_matches(key, SECTION_NAMES, n=1)
-        if suggestions:
-            message += f" Did you mean {suggestions[0]!r}?"
-    return f"{message} Valid keys: {', '.join(SECTION_NAMES)}."
+    """A section without its own schema yet: any dict, copied and read-only."""
+    # Deep copy so later changes to the settings dict can't alter the cached config.
+    return MappingProxyType(copy.deepcopy(expect_dict(value, f"{SETTING_NAME}[{name!r}]")))
 
 
 @receiver(setting_changed)

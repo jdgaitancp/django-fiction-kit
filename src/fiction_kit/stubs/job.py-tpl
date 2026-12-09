@@ -1,0 +1,20 @@
+from fiction_kit.queue import Job
+
+
+class ${class_name}(Job):
+    # Options: uncomment to change the defaults. See the Queues docs.
+    # tries = 3
+    # backoff = [10, 60]
+    # timeout = 120
+    # queue = "default"
+
+    def __init__(self) -> None:
+        # Store what the job needs as attributes: they're signed into its payload, and
+        # models are re-fetched when the job runs.
+        pass
+
+    def handle(self) -> None:
+        """Do the job's work."""
+
+    def failed(self, exc: BaseException) -> None:
+        """Called once the job has failed for good, with the exception that ended it."""

@@ -24,8 +24,16 @@ argument error prints its usage and exits with status 2.
 | Command | Description |
 |---|---|
 | `list` | List all fiction commands. |
+| `queue:work` | Start a Celery worker that processes queued jobs. See [Queues](queues.md#running-the-worker). |
+| `queue:failed` | List failed jobs. See [Queues](queues.md#managing-failed-jobs). |
+| `queue:retry <id…\|all>` | Retry failed jobs, by ID, all of them, or `--queue`. |
+| `queue:forget <id>` | Delete one failed job. |
+| `queue:flush` | Delete all failed jobs, after confirmation (`--force` skips it). |
+| `queue:prune-failed` | Delete failed jobs older than `--hours` (default 24). |
+| `make:job` | Create a job class in an app. See [Queues](queues.md#generating-a-job). |
 
-The queue, schedule and `make:*` commands arrive with their features.
+The other queue commands, the schedule commands and the other `make:*` commands arrive with
+their features.
 
 ## Writing your own command
 
